@@ -29,7 +29,13 @@ async function fetchChunk(ids, signal) {
   const response = await requestSlots.run(() => axios.post(
     "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/",
     formData.toString(),
-    { headers: { "Content-Type": "application/x-www-form-urlencoded" }, timeout: 5000, signal },
+    {
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      timeout: 5000,
+      maxContentLength: 5 * 1024 * 1024,
+      maxBodyLength: 5 * 1024 * 1024,
+      signal,
+    },
   ), signal).catch(() => null);
   signal?.throwIfAborted();
 

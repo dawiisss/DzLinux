@@ -1,4 +1,4 @@
-import { favoriteKey } from "./favoriteIdentity.js";
+import { favoriteKey, formatAddress } from "./favoriteIdentity.js";
 import { state, addFavorite, removeFavorite } from "./state.js";
 import { showToast, copyToClipboard, showConfirmModal } from "./feedback.js";
 import { renderFavoritesManager, getPlaceholderServerById } from "./favorites.js";
@@ -10,6 +10,7 @@ const EYE_SVG = `<app-icon name="eye" style="width: 1rem; height: 1rem; vertical
 const COPY_SVG = `<app-icon name="copy" style="width: 1rem; height: 1rem; vertical-align: middle; color: var(--accent);"></app-icon>`;
 
 let currentContextMenu = null;
+let contextMenuInitialized = false;
 
 export function hideContextMenu() {
   if (currentContextMenu) {
@@ -19,7 +20,14 @@ export function hideContextMenu() {
 }
 
 export function initContextMenu() {
+  if (contextMenuInitialized) return;
+  contextMenuInitialized = true;
   document.addEventListener("click", hideContextMenu);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && currentContextMenu) {
+      hideContextMenu();
+    }
+  });
   document.addEventListener("contextmenu", async (e) => {
     const row = e.target.closest(".server-row");
     if (!row) {
@@ -38,12 +46,15 @@ export function initContextMenu() {
 
     const menu = document.createElement("div");
     menu.className = "context-menu";
+    menu.setAttribute("role", "menu");
     menu.style.top = `${e.clientY}px`;
     menu.style.left = `${e.clientX}px`;
 
     const addMenuItem = (label, icon, onClick) => {
       const item = document.createElement("div");
       item.className = "context-menu-item";
+      item.setAttribute("role", "menuitem");
+      item.setAttribute("tabindex", "0");
       const iconSpan = document.createElement("span");
       if (icon.trim().startsWith("<")) {
         iconSpan.innerHTML = icon;
@@ -52,12 +63,19 @@ export function initContextMenu() {
       }
       item.appendChild(iconSpan);
       item.appendChild(document.createTextNode(` ${label}`));
-      item.addEventListener("click", () => {
+      const triggerItem = () => {
         Promise.resolve(onClick()).catch((err) => {
           console.error(`Context menu action failed: ${label}`, err);
           showToast("Action failed", "#ff5a5f", "alert");
         });
         hideContextMenu();
+      };
+      item.addEventListener("click", triggerItem);
+      item.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          triggerItem();
+        }
       });
       menu.appendChild(item);
     };
@@ -85,8 +103,11 @@ export function initContextMenu() {
 
         document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
 
-        document
-          .querySelectorAll(`#row-${server.id} .star-btn, #fav-row-${server.id} .star-btn`)
+        [
+          document.getElementById(`row-${server.id}`)?.querySelector(".star-btn"),
+          document.getElementById(`fav-row-${server.id}`)?.querySelector(".star-btn"),
+        ]
+          .filter(Boolean)
           .forEach((starBtn) => {
             starBtn.innerHTML = isFav ? STAR_UNFAV_SVG : STAR_FAV_SVG;
             starBtn.className = isFav ? "star-btn" : "star-btn active";
@@ -109,17 +130,17 @@ export function initContextMenu() {
     });
 
     addMenuItem("Copy Address", COPY_SVG, () =>
-      copyToClipboard(`${server.ip}:${server.port}`),
+      copyToClipboard(formatAddress(server.ip, server.port)),
     );
 
     document.body.appendChild(menu);
 
     const rect = menu.getBoundingClientRect();
     if (rect.bottom > window.innerHeight) {
-      menu.style.top = `${e.clientY - rect.height}px`;
+      menu.style.top = `${Math.max(4, e.clientY - rect.height)}px`;
     }
     if (rect.right > window.innerWidth) {
-      menu.style.left = `${e.clientX - rect.width}px`;
+      menu.style.left = `${Math.max(4, e.clientX - rect.width)}px`;
     }
 
     currentContextMenu = menu;

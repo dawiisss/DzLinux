@@ -29,6 +29,9 @@ beforeEach(async () => {
   jest.doMock("../../src/main/settings", () => ({
     loadSettingsAsync: jest.fn(() => Promise.resolve({ modDirectory: "" })),
   }));
+  jest.doMock("../../src/main/steamPaths", () => ({
+    getSteamLibraryPathsAsync: jest.fn(() => Promise.resolve([])),
+  }));
 
   pathGuard = require("../../src/main/ipc/pathGuard");
   settingsManager = require("../../src/main/settings");
@@ -39,11 +42,12 @@ afterEach(async () => {
   jest.resetModules();
   jest.unmock("electron");
   jest.unmock("../../src/main/settings");
+  jest.unmock("../../src/main/steamPaths");
 });
 
 describe("pathGuard", () => {
   describe("getAllowedPathPrefixes", () => {
-    test("returns an array of allowed path prefixes anchored on the home directory", () => {
+    test("returns an array of allowed Steam and system path prefixes without bare home", () => {
       const prefixes = pathGuard.getAllowedPathPrefixes();
       expect(Array.isArray(prefixes)).toBe(true);
       expect(prefixes.length).toBeGreaterThanOrEqual(4);
@@ -62,13 +66,13 @@ describe("pathGuard", () => {
       expect(prefixes).toContain("/opt");
       expect(prefixes).toContain("/snap");
 
-      // Should include the home directory itself
-      expect(prefixes).toContain(mockHome);
+      // Should NOT allow arbitrary files under bare home (e.g. ~/.ssh)
+      expect(prefixes).not.toContain(mockHome);
     });
   });
 
   describe("resolveAllowedPath", () => {
-    test.each(["Documents", ".steam/steam/steamapps", ".local/share/Steam/steamapps"])(
+    test.each([".steam/steam/steamapps", ".local/share/Steam/steamapps"])(
       "allows an existing directory under %s",
       async (relative) => {
         const target = path.join(mockHome, relative);
@@ -77,23 +81,34 @@ describe("pathGuard", () => {
       },
     );
 
+    test("rejects sensitive or unrelated paths under bare home directory", async () => {
+      const sshDir = path.join(mockHome, ".ssh");
+      await fs.mkdir(sshDir, { recursive: true });
+      expect(await pathGuard.resolveAllowedPath(sshDir)).toBeNull();
+    });
+
+    test("rejects root or system paths configured as modDirectory", async () => {
+      settingsManager.loadSettingsAsync.mockResolvedValue({ modDirectory: "/" });
+      expect(await pathGuard.resolveAllowedPath("/etc/passwd")).toBeNull();
+    });
+
     test.each([null, undefined, 42, {}, [], ""])("rejects invalid path %p", async (input) => {
       expect(await pathGuard.resolveAllowedPath(input)).toBeNull();
     });
 
     test("rejects missing paths", async () => {
-      expect(await pathGuard.resolveAllowedPath(path.join(mockHome, "missing"))).toBeNull();
+      expect(await pathGuard.resolveAllowedPath(path.join(mockHome, ".steam", "missing"))).toBeNull();
     });
 
     test("uses the canonical target when resolving dot segments", async () => {
-      const target = path.join(mockHome, "Documents");
-      await fs.mkdir(target);
-      expect(await pathGuard.resolveAllowedPath(`${mockHome}/Documents/../Documents`)).toBe(await fs.realpath(target));
+      const target = path.join(mockHome, ".steam", "steam");
+      await fs.mkdir(target, { recursive: true });
+      expect(await pathGuard.resolveAllowedPath(`${mockHome}/.steam/steam/../steam`)).toBe(await fs.realpath(target));
     });
 
     test("requires a full path segment match for a sibling directory", async () => {
-      const sibling = mockHome + "-other";
-      await fs.mkdir(sibling);
+      const sibling = path.join(mockHome, ".steam-other");
+      await fs.mkdir(sibling, { recursive: true });
       expect(await pathGuard.resolveAllowedPath(sibling)).toBeNull();
     });
 
@@ -108,9 +123,11 @@ describe("pathGuard", () => {
       expect(await pathGuard.resolveAllowedPath(link)).toBe(await fs.realpath(otherLibrary));
     });
 
-    test("still validates home paths when settings fail to load", async () => {
+    test("still validates Steam paths when settings fail to load", async () => {
+      const steamDir = path.join(mockHome, ".steam");
+      await fs.mkdir(steamDir, { recursive: true });
       settingsManager.loadSettingsAsync.mockRejectedValueOnce(new Error("Corrupted settings"));
-      expect(await pathGuard.resolveAllowedPath(mockHome)).toBe(await fs.realpath(mockHome));
+      expect(await pathGuard.resolveAllowedPath(steamDir)).toBe(await fs.realpath(steamDir));
     });
   });
 });

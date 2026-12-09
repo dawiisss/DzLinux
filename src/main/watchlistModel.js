@@ -1,8 +1,8 @@
-const { isValidIpOrHost, isValidPort } = require("./validation");
+const { isValidIpOrHost, isValidPort, canonicalHost } = require("./validation");
 
 const CONDITIONS = new Set(["free-slots", "population-at-least", "server-back-online", "legacy-player-at-most"]);
 const CONFIG_FIELDS = new Set(["ip", "port", "queryPort", "name", "condition", "alertPolicy", "cooldownSeconds", "autoJoin", "priority"]);
-const identity = (entry) => `${entry.ip.toLowerCase()}:${Number(entry.port)}`;
+const identity = (entry) => `${canonicalHost(entry.ip)}:${Number(entry.port)}`;
 const validCount = (value) => Number.isInteger(value) && value >= 0 && value <= 10000;
 
 function sanitizeConfig(input, partial = false) {
@@ -12,7 +12,7 @@ function sanitizeConfig(input, partial = false) {
   for (const [key, value] of Object.entries(input)) {
     if (key === "ip") {
       if (!isValidIpOrHost(value)) throw new Error("Invalid server address");
-      output.ip = value.toLowerCase();
+      output.ip = canonicalHost(value);
     } else if (key === "port" || key === "queryPort") {
       if (key === "queryPort" && value === null) output[key] = null;
       else {

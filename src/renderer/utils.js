@@ -253,6 +253,7 @@ export function isValidIpOrHost(value) {
 }
 
 export function isValidPort(value) {
+  if (typeof value !== "number" && typeof value !== "string") return false;
   if (typeof value === "string" && !/^\d+$/.test(value)) return false;
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65535;

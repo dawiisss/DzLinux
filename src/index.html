@@ -4,13 +4,9 @@
     <meta charset="UTF-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self';"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'self'; object-src 'none';"
     />
     <title>DayZ Linux Server Browser</title>
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Share+Tech+Mono&display=swap"
-      rel="stylesheet"
-    />
     <link rel="stylesheet" href="./styles/main.css" />
   </head>
   <body class="compact-mode layout-modern">
@@ -1929,7 +1925,7 @@
           <div class="footer-dot" id="footerStatusDot"></div>
           <span id="footerStatusText">Connected</span>
         </div>
-        <span>DZLINUX <span class="app-version-text"></span></span>
+        <span>DzLinux <span class="app-version-text"></span></span>
       </div>
       <div class="footer-right">
         <span id="footerLastRefresh">Last Refresh: —</span>
@@ -1938,7 +1934,7 @@
     </footer>
 
     <!-- Modal for Mods Verification Checklist -->
-    <div id="modModal" class="modal-overlay" style="display: none">
+    <div id="modModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
       <div class="modal-box">
         <div class="modal-header">
           <h2 style="display: inline-flex; align-items: center; gap: 8px">
@@ -1992,7 +1988,7 @@
     </div>
 
     <!-- Modal for Direct Connect -->
-    <div id="directConnectModal" class="modal-overlay" style="display: none">
+    <div id="directConnectModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
       <div
         class="modal-box"
         style="border-color: var(--accent); max-width: 450px"
@@ -2053,7 +2049,7 @@
     </div>
 
     <!-- Modal for Auto-Updater Alerts -->
-    <div id="updateModal" class="modal-overlay" style="display: none">
+    <div id="updateModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
       <div class="modal-box" style="border-color: var(--accent)">
         <div class="modal-header" style="background: rgba(46, 196, 182, 0.1)">
           <h2
@@ -2144,7 +2140,7 @@
     </div>
 
     <!-- Modal for About & Acknowledgments -->
-    <div id="confirmModal" class="modal-overlay" style="display: none">
+    <div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
       <div class="modal-box" style="max-width: 480px">
         <div class="modal-header">
           <h2 style="display: inline-flex; align-items: center; gap: 8px">
@@ -2170,7 +2166,7 @@
       </div>
     </div>
 
-    <div id="aboutModal" class="modal-overlay" style="display: none">
+    <div id="aboutModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
       <div
         class="modal-box"
         style="border-color: var(--accent); max-width: 600px"
@@ -2192,6 +2188,8 @@
             Visit the project at:
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/dawiisss/DzLinux"
               style="
                 color: var(--accent);
@@ -2203,6 +2201,8 @@
             <br />
             <span
               id="openLogFileLink"
+              role="button"
+              tabindex="0"
               style="
                 color: var(--accent);
                 cursor: pointer;
@@ -2250,6 +2250,8 @@
             <strong>electron</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/electron/electron"
               style="
                 color: var(--accent);
@@ -2261,6 +2263,8 @@
             <strong>electron-builder</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/electron-userland/electron-builder"
               style="
                 color: var(--accent);
@@ -2272,6 +2276,8 @@
             <strong>axios</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/axios/axios"
               style="
                 color: var(--accent);
@@ -2283,6 +2289,8 @@
             <strong>gamedig</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/gamedig/node-gamedig"
               style="
                 color: var(--accent);
@@ -2294,6 +2302,8 @@
             <strong>steamworks.js</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/ceifa/steamworks.js"
               style="
                 color: var(--accent);
@@ -2305,6 +2315,8 @@
             <strong>chart.js</strong> (MIT) -
             <span
               class="external-link"
+              role="button"
+              tabindex="0"
               data-url="https://github.com/chartjs/Chart.js"
               style="
                 color: var(--accent);

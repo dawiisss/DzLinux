@@ -9,6 +9,35 @@ const steamPaths = require("../steamPaths");
 
 let cachedProtonVersions = null;
 
+const ALLOWED_LAUNCH_WRAPPERS = new Set([
+  "gamemoderun",
+  "mangohud",
+  "gamescope",
+  "prime-run",
+  "taskset",
+  "nice",
+  "obs-gamecapture",
+]);
+
+const BLOCKED_LAUNCH_ENV_KEYS = new Set([
+  "PATH",
+  "IFS",
+  "BASH_ENV",
+  "ENV",
+  "NODE_OPTIONS",
+  "ELECTRON_RUN_AS_NODE",
+  "PYTHONPATH",
+  "PERL5OPT",
+  "RUBYOPT",
+  "__proto__",
+  "constructor",
+  "prototype",
+]);
+
+function isBlockedLaunchEnvKey(key) {
+  return /^LD_/i.test(key) || BLOCKED_LAUNCH_ENV_KEYS.has(key);
+}
+
 async function scanProtonVersions(refresh = false) {
   if (refresh) cachedProtonVersions = null;
   if (cachedProtonVersions !== null) {
@@ -58,7 +87,12 @@ async function scanProtonVersions(refresh = false) {
       for (const item of items) {
         if (item.toLowerCase().includes("proton")) {
           const fullPath = path.join(sp, item);
-          const stat = await fs.promises.stat(fullPath);
+          let stat;
+          try {
+            stat = await fs.promises.stat(fullPath);
+          } catch {
+            continue;
+          }
           if (stat.isDirectory()) {
             const protonExe = path.join(fullPath, "proton");
             const exeExists = await fs.promises
@@ -92,15 +126,13 @@ async function scanProtonVersions(refresh = false) {
   return unique;
 }
 
-async function verifyProtonPath(selectedPath, configuredPath) {
+async function verifyProtonPath(selectedPath) {
   if (typeof selectedPath !== "string" || !path.isAbsolute(selectedPath)) return false;
   try {
-    if (selectedPath !== configuredPath) {
-      let versions = await scanProtonVersions();
-      if (!versions.some((version) => version.path === selectedPath)) {
-        versions = await scanProtonVersions(true);
-        if (!versions.some((version) => version.path === selectedPath)) return false;
-      }
+    let versions = await scanProtonVersions();
+    if (!versions.some((version) => version.path === selectedPath)) {
+      versions = await scanProtonVersions(true);
+      if (!versions.some((version) => version.path === selectedPath)) return false;
     }
     const executable = await fs.promises.realpath(selectedPath);
     await fs.promises.access(executable, fs.constants.X_OK);
@@ -122,6 +154,12 @@ async function launchViaProton(args, settings, handleGameExit, assertCurrent = (
 
   if (!(await existsAsync(settings.protonPath))) {
     throw new Error(`Proton executable not found at: ${settings.protonPath}`);
+  }
+
+  if (!(await verifyProtonPath(settings.protonPath))) {
+    throw new Error(
+      `Configured Proton path is not a recognized Proton installation: ${settings.protonPath}`,
+    );
   }
 
   const steamappsPath = await steamPaths.findDayzSteamappsFolderAsync(
@@ -183,10 +221,10 @@ async function launchViaProton(args, settings, handleGameExit, assertCurrent = (
         execArgs.push(...launchArgs);
         seenCommand = true;
       } else if (token.includes("%command%")) {
-        const expandedToken = token.replace(
-          "%command%",
-          launchArgs.map((a) => `"${a}"`).join(" "),
-        );
+        const quotedLaunchArgs = launchArgs
+          .map((a) => `"${String(a).replace(/"/g, "")}"`)
+          .join(" ");
+        const expandedToken = token.replace("%command%", () => quotedLaunchArgs);
         execArgs.push(...parseLaunchTokens(expandedToken));
         seenCommand = true;
       } else {
@@ -199,12 +237,23 @@ async function launchViaProton(args, settings, handleGameExit, assertCurrent = (
 
     while (execArgs.length > 0 && LAUNCH_ENV_ASSIGNMENT.test(execArgs[0])) {
       const match = execArgs[0].match(LAUNCH_ENV_ASSIGNMENT);
+      if (isBlockedLaunchEnvKey(match[1])) {
+        throw new Error(`Disallowed launch environment variable: ${match[1]}`);
+      }
       env[match[1]] = match[2];
       execArgs.shift();
     }
 
     if (execArgs.length === 0) {
       execArgs.push(...launchArgs);
+    }
+
+    const wrapperCommand = execArgs[0];
+    if (
+      wrapperCommand !== settings.protonPath &&
+      !ALLOWED_LAUNCH_WRAPPERS.has(path.basename(wrapperCommand))
+    ) {
+      throw new Error(`Disallowed launch wrapper command: ${wrapperCommand}`);
     }
 
     console.log("Executing via spawn with %command% expansion");

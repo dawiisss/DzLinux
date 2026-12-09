@@ -16,11 +16,11 @@ let _renderPending = false;
 let _renderTimer = null;
 let _statsPending = false;
 let _statsTimer = null;
+let _pingRetryTimer = null;
 let inFlightRefreshPromise = null;
 let inFlightRefreshKey = null;
 let isFetchingServers = false;
 
-const existingServersMap = new Map();
 const PING_TIMEOUT_MS = 10000;
 
 function updateRefreshProgressIndicator() {
@@ -62,6 +62,10 @@ function clearPendingRenderTimers() {
     _statsTimer = null;
   }
   _statsPending = false;
+  if (_pingRetryTimer) {
+    clearTimeout(_pingRetryTimer);
+    _pingRetryTimer = null;
+  }
 }
 
 function computeRefreshInputKey() {
@@ -512,12 +516,16 @@ export async function startBackgroundPinging() {
     (s) => s.realPing === undefined || s._needsRefreshPing
   ).length;
   if (stillUnpinged > 0) {
-    setTimeout(() => {
+    if (_pingRetryTimer) clearTimeout(_pingRetryTimer);
+    _pingRetryTimer = setTimeout(() => {
+      _pingRetryTimer = null;
       if (state.bgPing.generation !== myGeneration) return;
       if (state.sort.column === "ping") {
         document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
       }
-      startBackgroundPinging();
+      startBackgroundPinging().catch((e) =>
+        console.error("Background ping retry error:", e),
+      );
     }, 15000);
   }
 }
@@ -681,6 +689,7 @@ export function refreshServers(isBackground = false) {
               {
                 originalIndex: nextServers.length,
                 isFavoritePlaceholder: Boolean(newServer.isFavoritePlaceholder),
+                _favKey: key,
                 _needsRefreshPing: needsRefreshPing,
                 _removed: false,
               },
@@ -688,17 +697,18 @@ export function refreshServers(isBackground = false) {
             if (previousId && model.id && previousId !== model.id) {
               rekeyMountedServerDom(previousId, model.id);
             }
-            nextMap.set(key, nextServers.length);
+            nextMap.set(key, model);
             nextServers.push(model);
           } else {
             const model = {
               ...newServer,
               isFavoritePlaceholder: Boolean(newServer.isFavoritePlaceholder),
               originalIndex: nextServers.length,
+              _favKey: key,
               _needsRefreshPing: false,
               _removed: false,
             };
-            nextMap.set(key, nextServers.length);
+            nextMap.set(key, model);
             nextServers.push(model);
           }
         });
@@ -708,9 +718,10 @@ export function refreshServers(isBackground = false) {
         }
 
         state.allServers = nextServers;
-        existingServersMap.clear();
-        for (const [k, idx] of nextMap.entries()) {
-          existingServersMap.set(k, idx);
+        if (!state.serversByKey) state.serversByKey = new Map();
+        state.serversByKey.clear();
+        for (const [k, srv] of nextMap.entries()) {
+          state.serversByKey.set(k, srv);
         }
         state.totalPingedCount = state.allServers.filter(
           (s) => s.realPing !== undefined
@@ -723,13 +734,17 @@ export function refreshServers(isBackground = false) {
         }
         markServerDataChanged();
         document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
-        if (!state.bgPing.isRunning) startBackgroundPinging();
+        if (!state.bgPing.isRunning) {
+          startBackgroundPinging().catch((e) =>
+            console.error("Background ping error:", e),
+          );
+        }
       } else if (Array.isArray(finalServers)) {
         for (const staleModel of previousByAddress.values()) {
           staleModel._removed = true;
         }
         state.allServers = [];
-        existingServersMap.clear();
+        state.serversByKey?.clear();
         state.totalPingedCount = 0;
         state.expandedServerId = null;
         markServerDataChanged();

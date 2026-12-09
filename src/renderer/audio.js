@@ -1,8 +1,10 @@
 import { state } from "./state.js";
 
 let sharedAudioCtx = null;
+let audioInitialized = false;
 
 export function playAudioFeedback(type) {
+  if (type !== "click" && type !== "sweep") return;
   if (state.settings && state.settings.audioFeedback === false) return;
   const AudioContext = window.AudioContext || window.webkitAudioContext;
   if (!AudioContext) return;
@@ -45,6 +47,8 @@ export function playAudioFeedback(type) {
 }
 
 export function initAudio() {
+  if (audioInitialized) return;
+  audioInitialized = true;
   document.addEventListener("click", (e) => {
     if (
       e.target.tagName === "BUTTON" ||

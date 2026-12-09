@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # DzLinux Installer Script
-# Host/Command: curl -sSL https://raw.githubusercontent.com/dawiisss/DzLinux/main/install.sh | bash
+# Host/Command: curl -fsSL --proto '=https' --proto-redir '=https' https://raw.githubusercontent.com/dawiisss/DzLinux/main/install.sh | bash
 
 # Color codes for visual styling
 RED='\033[0;31m'
@@ -25,11 +25,25 @@ echo -e "${YELLOW}Please note that this installer will not install the DayZ game
 echo -e "${YELLOW}You will need to install the game separately.${NC}"
 echo -e "${YELLOW}The game can be installed from the Steam client or Epic Games client(Lutris/Heroic).${NC}"
 
-# Check for curl
+# Check for required tools
 if ! command -v curl &> /dev/null; then
     echo -e "${RED}Error: curl is required but not installed. Please install curl first.${NC}"
     exit 1
 fi
+if ! command -v sha256sum &> /dev/null; then
+    echo -e "${RED}Error: sha256sum is required to verify downloads. Please install coreutils first.${NC}"
+    exit 1
+fi
+
+run_as_root() {
+    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+        "$@"
+    elif command -v sudo &> /dev/null; then
+        sudo "$@"
+    else
+        fail "Root privileges are required (install sudo or run as root)."
+    fi
+}
 
 # Detect architecture
 ARCH=$(uname -m)
@@ -69,21 +83,22 @@ RELEASE_METADATA=$(curl -fsSL --proto '=https' --proto-redir '=https' \
     "https://api.github.com/repos/dawiisss/DzLinux/releases/latest" | parse_release) ||
     fail "Could not read the latest DzLinux release from GitHub."
 mapfile -t RELEASE_ROWS <<< "$RELEASE_METADATA"
-VERSION=${RELEASE_ROWS[0]:-}
-[[ $VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.-]+)?$ ]] ||
+RELEASE_VERSION=${RELEASE_ROWS[0]:-}
+[[ $RELEASE_VERSION =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][a-zA-Z0-9.-]+)?$ ]] ||
     fail "GitHub returned an invalid DzLinux release tag."
-echo -e "${GREEN}Detected latest version: ${BOLD}${VERSION}${NC}"
+echo -e "${GREEN}Detected latest version: ${BOLD}${RELEASE_VERSION}${NC}"
 
 # Temporary download directory
 TEMP_DIR=$(mktemp -d)
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
-# Detect package manager
+# Detect package manager (read /etc/os-release inside a subshell so its VERSION variable cannot clobber RELEASE_VERSION)
 OS_TYPE="unknown"
 if [ -f /etc/os-release ]; then
-    . /etc/os-release
-    OS_ID=$ID
-    OS_LIKE=${ID_LIKE:-""}
+    IFS=$'\t' read -r OS_ID OS_LIKE < <(
+        . /etc/os-release
+        printf '%s\t%s\n' "${ID:-unknown}" "${ID_LIKE:-}"
+    )
 else
     OS_ID="unknown"
     OS_LIKE="unknown"
@@ -93,7 +108,7 @@ echo -e "${BLUE}Detecting system distribution... (ID: $OS_ID, LIKE: $OS_LIKE)${N
 
 if command -v dpkg &> /dev/null && command -v apt-get &> /dev/null; then
     OS_TYPE="debian"
-elif command -v rpm &> /dev/null && (command -v dnf &> /dev/null || command -v yum &> /dev/null); then
+elif command -v rpm &> /dev/null && (command -v dnf &> /dev/null || command -v yum &> /dev/null || command -v zypper &> /dev/null); then
     OS_TYPE="redhat"
 else
     OS_TYPE="appimage"
@@ -104,7 +119,7 @@ find_release_asset() {
     for row in "${RELEASE_ROWS[@]:1}"; do
         IFS=$'\t' read -r name url digest <<< "$row"
         if [[ $name == *"$suffix" ]]; then
-            [[ $url == "https://github.com/dawiisss/DzLinux/releases/download/$VERSION/$name" ]] ||
+            [[ $url == "https://github.com/dawiisss/DzLinux/releases/download/$RELEASE_VERSION/$name" ]] ||
                 fail "Invalid download URL for $name."
             ASSET_URL=$url
             ASSET_DIGEST=$digest
@@ -136,9 +151,12 @@ case "$OS_TYPE" in
         if find_release_asset ".deb"; then
             FILE_NAME="dzlinux.deb"
             download_and_verify "$FILE_NAME"
-            echo -e "${BLUE}Installing package via apt (requires sudo)...${NC}"
-            sudo apt-get update
-            sudo apt-get install -y "$TEMP_DIR/$FILE_NAME"
+            # Ensure the unprivileged _apt user can traverse TEMP_DIR and read the .deb
+            chmod 0755 "$TEMP_DIR"
+            chmod 0644 "$TEMP_DIR/$FILE_NAME"
+            echo -e "${BLUE}Installing package via apt (requires root)...${NC}"
+            run_as_root apt-get update || echo -e "${YELLOW}Warning: apt-get update reported errors from another repository; continuing package installation.${NC}"
+            run_as_root apt-get install -y "$TEMP_DIR/$FILE_NAME"
             echo -e "${GREEN}${BOLD}DzLinux has been successfully installed!${NC}"
         else
             echo -e "${YELLOW}Warning: Deb package not found in latest release assets. Falling back to AppImage.${NC}"
@@ -146,15 +164,17 @@ case "$OS_TYPE" in
         fi
         ;;
     "redhat")
-        echo -e "${GREEN}Fedora/RHEL/CentOS-based system detected.${NC}"
+        echo -e "${GREEN}RPM-based system detected (Fedora/RHEL/openSUSE).${NC}"
         if find_release_asset ".rpm"; then
             FILE_NAME="dzlinux.rpm"
             download_and_verify "$FILE_NAME"
-            echo -e "${BLUE}Installing package via dnf (requires sudo)...${NC}"
+            echo -e "${BLUE}Installing RPM package (requires root)...${NC}"
             if command -v dnf &> /dev/null; then
-                sudo dnf install -y "$TEMP_DIR/$FILE_NAME"
+                run_as_root dnf install -y "$TEMP_DIR/$FILE_NAME"
+            elif command -v zypper &> /dev/null; then
+                run_as_root zypper --non-interactive install --allow-unsigned-rpm "$TEMP_DIR/$FILE_NAME"
             else
-                sudo yum install -y "$TEMP_DIR/$FILE_NAME"
+                run_as_root yum install -y "$TEMP_DIR/$FILE_NAME"
             fi
             echo -e "${GREEN}${BOLD}DzLinux has been successfully installed!${NC}"
         else
@@ -165,42 +185,71 @@ case "$OS_TYPE" in
 esac
 
 if [ "$OS_TYPE" = "appimage" ]; then
-    echo -e "${GREEN}Using AppImage fallback installation...${NC}"
+    INSTALL_METHOD="AppImage"
+    echo -e "${GREEN}Using portable installation...${NC}"
     if ! find_release_asset ".AppImage"; then
         # Try finding a tar.gz as ultimate fallback
         if ! find_release_asset ".tar.gz"; then
             echo -e "${RED}Error: No suitable installer format (.deb, .rpm, .AppImage, or .tar.gz) was found in the release assets.${NC}"
             exit 1
         fi
-        
-        # Tar.gz installation
+
+        # Tar.gz installation staged on /opt for atomic replacement and safe permissions
+        INSTALL_METHOD="tar.gz"
         FILE_NAME="dzlinux.tar.gz"
         download_and_verify "$FILE_NAME"
         echo -e "${BLUE}Extracting archive to /opt/dzlinux...${NC}"
-        mkdir -p "$TEMP_DIR/opt-dzlinux"
-        tar -xzf "$TEMP_DIR/$FILE_NAME" -C "$TEMP_DIR/opt-dzlinux" --strip-components=1 --no-same-owner --no-same-permissions
-        sudo rm -rf /opt/dzlinux
-        sudo mv "$TEMP_DIR/opt-dzlinux" /opt/dzlinux
-        sudo chown -R root:root /opt/dzlinux
-        sudo ln -sf /opt/dzlinux/dzlinux /usr/local/bin/dzlinux
+        STAGE_DIR="/opt/.dzlinux-new.$$"
+        BACKUP_DIR="/opt/.dzlinux-old.$$"
+        run_as_root rm -rf "$STAGE_DIR" "$BACKUP_DIR"
+        run_as_root mkdir -p "$STAGE_DIR"
+        if ! run_as_root tar -xzf "$TEMP_DIR/$FILE_NAME" -C "$STAGE_DIR" --strip-components=1 --no-same-owner --no-same-permissions; then
+            run_as_root rm -rf "$STAGE_DIR"
+            fail "Failed to extract DzLinux archive."
+        fi
+        run_as_root chown -R root:root "$STAGE_DIR"
+        run_as_root chmod -R a+rX "$STAGE_DIR"
+        run_as_root chmod 0755 "$STAGE_DIR/dzlinux"
+        if [ -e /opt/dzlinux ]; then
+            run_as_root mv /opt/dzlinux "$BACKUP_DIR"
+        fi
+        if ! run_as_root mv "$STAGE_DIR" /opt/dzlinux; then
+            if [ -e "$BACKUP_DIR" ]; then
+                run_as_root mv "$BACKUP_DIR" /opt/dzlinux || true
+            fi
+            run_as_root rm -rf "$STAGE_DIR"
+            fail "Failed to move DzLinux into /opt/dzlinux."
+        fi
+        run_as_root rm -rf "$BACKUP_DIR"
+        run_as_root ln -sf /opt/dzlinux/dzlinux /usr/local/bin/dzlinux
     else
         # AppImage installation
         FILE_NAME="dzlinux.AppImage"
         download_and_verify "$FILE_NAME"
         echo -e "${BLUE}Installing executable to /usr/local/bin/dzlinux...${NC}"
-        sudo install -o root -g root -m 0755 "$TEMP_DIR/$FILE_NAME" /usr/local/bin/dzlinux
+        run_as_root install -o root -g root -m 0755 "$TEMP_DIR/$FILE_NAME" /usr/local/bin/dzlinux
     fi
 
     # Create desktop shortcut for AppImage/tar.gz fallback
     echo -e "${BLUE}Creating desktop environment integrations...${NC}"
-    
-    # Download icon
+
+    # Install 512x512 icon (prefer bundled icon from tar.gz, otherwise fetch tag-pinned icon)
     ICON_DIR="/usr/share/icons/hicolor/512x512/apps"
-    if curl -fsSL --proto '=https' --proto-redir '=https' -o "$TEMP_DIR/dzlinux.png" "https://raw.githubusercontent.com/dawiisss/DzLinux/main/src/assets/icon.png"; then
-        sudo mkdir -p "$ICON_DIR"
-        sudo install -o root -g root -m 0644 "$TEMP_DIR/dzlinux.png" "$ICON_DIR/dzlinux.png"
+    ICON_SRC=""
+    if [ "$INSTALL_METHOD" = "tar.gz" ] && [ -f "/opt/dzlinux/dzlinux.png" ]; then
+        ICON_SRC="/opt/dzlinux/dzlinux.png"
+    elif curl -fsSL --proto '=https' --proto-redir '=https' -o "$TEMP_DIR/dzlinux.png" \
+        "https://raw.githubusercontent.com/dawiisss/DzLinux/refs/tags/${RELEASE_VERSION}/build/icons/512x512.png"; then
+        # Verify PNG signature before installing as root
+        if [ "$(od -An -tx1 -N8 "$TEMP_DIR/dzlinux.png" | tr -d ' \n')" = "89504e470d0a1a0a" ]; then
+            ICON_SRC="$TEMP_DIR/dzlinux.png"
+        fi
     fi
-    
+    if [ -n "$ICON_SRC" ]; then
+        run_as_root mkdir -p "$ICON_DIR"
+        run_as_root install -o root -g root -m 0644 "$ICON_SRC" "$ICON_DIR/dzlinux.png"
+    fi
+
     # Create desktop file globally
     DESKTOP_DIR="/usr/share/applications"
     cat <<EOF > "$TEMP_DIR/DzLinux.desktop"
@@ -214,25 +263,25 @@ Comment=DayZ Linux Server Browser & Mod Manager
 StartupWMClass=DzLinux
 Terminal=false
 EOF
-    sudo mkdir -p "$DESKTOP_DIR"
+    run_as_root mkdir -p "$DESKTOP_DIR"
     # Clean up old shortcut names if they exist to avoid duplicates
     if [ -f "$DESKTOP_DIR/com.dawiisss.dzlinux.desktop" ]; then
-        sudo rm -f "$DESKTOP_DIR/com.dawiisss.dzlinux.desktop"
+        run_as_root rm -f "$DESKTOP_DIR/com.dawiisss.dzlinux.desktop"
     fi
     if [ -f "$DESKTOP_DIR/dzlinux.desktop" ]; then
-        sudo rm -f "$DESKTOP_DIR/dzlinux.desktop"
+        run_as_root rm -f "$DESKTOP_DIR/dzlinux.desktop"
     fi
-    sudo install -o root -g root -m 0644 "$TEMP_DIR/DzLinux.desktop" "$DESKTOP_DIR/DzLinux.desktop"
-    
+    run_as_root install -o root -g root -m 0644 "$TEMP_DIR/DzLinux.desktop" "$DESKTOP_DIR/DzLinux.desktop"
+
     # Update desktop database so the menu picks it up immediately
     if command -v update-desktop-database &> /dev/null; then
-        sudo update-desktop-database "$DESKTOP_DIR" || true
+        run_as_root update-desktop-database "$DESKTOP_DIR" || true
     fi
     if command -v gtk-update-icon-cache &> /dev/null; then
-        sudo gtk-update-icon-cache -f -t /usr/share/icons/hicolor || true
+        run_as_root gtk-update-icon-cache -f -t /usr/share/icons/hicolor || true
     fi
-    
-    # Make sure we recommend dependencies for AppImage
+
+    # Make sure we recommend dependencies for portable installations
     echo -e "${YELLOW}Please ensure you have 'xdg-utils' installed on your system for all launcher features to function properly.${NC}"
-    echo -e "${GREEN}${BOLD}DzLinux AppImage installer completed. Launch via your desktop application list or command line 'dzlinux'.${NC}"
+    echo -e "${GREEN}${BOLD}DzLinux ${INSTALL_METHOD} installation completed. Launch via your desktop application list or command line 'dzlinux'.${NC}"
 fi

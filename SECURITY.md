@@ -10,8 +10,8 @@ Only the latest active major and minor releases are actively supported with secu
 
 | Version | Supported |
 | ------- | --------- |
-| 1.7.x   | Yes       |
-| < 1.5.x | No        |
+| 2.1.x   | Yes       |
+| < 2.1.x | No        |
 
 Please upgrade to the latest version immediately to ensure you have the latest security fixes.
 

@@ -15,20 +15,26 @@ function isGameCommandLine(cmdline) {
     .some((arg) => GAME_EXECUTABLES.has(arg.split(/[\\/]/).pop().toLowerCase()));
 }
 
+const PROC_READ_CONCURRENCY = 32;
+
 async function isGameRunning(procDir = "/proc") {
   const entries = await fs.promises.readdir(procDir);
   const pids = entries.filter((entry) => /^\d+$/.test(entry));
-  const matches = await Promise.all(
-    pids.map(async (pid) => {
-      try {
-        const cmdline = await fs.promises.readFile(`${procDir}/${pid}/cmdline`, "latin1");
-        return isGameCommandLine(cmdline);
-      } catch {
-        return false; // The process exited or is not readable.
-      }
-    }),
-  );
-  return matches.includes(true);
+  for (let i = 0; i < pids.length; i += PROC_READ_CONCURRENCY) {
+    const chunk = pids.slice(i, i + PROC_READ_CONCURRENCY);
+    const matches = await Promise.all(
+      chunk.map(async (pid) => {
+        try {
+          const cmdline = await fs.promises.readFile(`${procDir}/${pid}/cmdline`, "latin1");
+          return isGameCommandLine(cmdline);
+        } catch {
+          return false; // The process exited or is not readable.
+        }
+      }),
+    );
+    if (matches.includes(true)) return true;
+  }
+  return false;
 }
 
 /**

@@ -5,7 +5,15 @@ export function canonicalHost(input) {
   const host =
     raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
   if (!isValidIpOrHost(host)) throw new Error("Enter a valid IP address or hostname");
-  return host.includes(":") ? new URL(`http://[${host}]/`).hostname.slice(1, -1) : host;
+  if (!host.includes(":")) return host;
+  const zoneIdx = host.indexOf("%");
+  const addr = zoneIdx === -1 ? host : host.slice(0, zoneIdx);
+  const zone = zoneIdx === -1 ? "" : host.slice(zoneIdx);
+  try {
+    return `${new URL(`http://[${addr}]/`).hostname.slice(1, -1)}${zone}`;
+  } catch {
+    throw new Error("Enter a valid IP address or hostname");
+  }
 }
 export function favoriteKey(ip, port) {
   try { return `${canonicalHost(ip)}:${Number(port)}`; }

@@ -201,7 +201,10 @@ describe("game", () => {
 
       // Mock child_process to avoid actual system calls
       jest.doMock("child_process", () => ({
-        execFile: jest.fn((cmd, args, cb) => cb(new Error("not found"))),
+        execFile: jest.fn((cmd, args, optsOrCb, maybeCb) => {
+          const cb = typeof optsOrCb === "function" ? optsOrCb : maybeCb;
+          cb(new Error("not found"));
+        }),
         exec: jest.fn(),
       }));
 

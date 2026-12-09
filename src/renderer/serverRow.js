@@ -1,4 +1,4 @@
-import { favoriteKey } from "./favoriteIdentity.js";
+import { favoriteKey, formatAddress } from "./favoriteIdentity.js";
 import { state, addFavorite, removeFavorite, markServerDataChanged } from "./state.js";
 import { showToast, copyToClipboard } from "./feedback.js";
 import {
@@ -332,7 +332,8 @@ export function buildDetailRow(server, isFavoritesView = false) {
     );
     missingMods.forEach((mod) => {
       if (!state.activeDownloads.has(mod.id)) {
-        const lbl = document.getElementById(`status-label-${mod.id}`);
+        const lbl = Array.from(detailDiv.querySelectorAll("[data-mod-status-id]"))
+          .find((el) => el.dataset.modStatusId === String(mod.id)) || null;
         triggerSteamworksSync(mod.id, mod.name, lbl);
       }
     });
@@ -398,7 +399,7 @@ export function buildDetailRow(server, isFavoritesView = false) {
       const pillActions = document.createElement("div");
       pillActions.className = "mod-pill-actions";
       const statusLabel = document.createElement("span");
-      statusLabel.id = `status-label-${mod.id}`;
+      statusLabel.dataset.modStatusId = String(mod.id);
 
       const activeEntry = state.activeDownloads.get(mod.id);
       if (activeEntry) {
@@ -492,7 +493,12 @@ function createRowSkeleton(server, isFavoritesView, canExpand) {
         }
         state.expandedServerId = currentServer.id;
         updateWorkshopToggle(tr, currentServer);
-        tr.after(buildDetailRow(currentServer, false));
+        const wasQueried = Boolean(currentServer.hasQueriedMods);
+        let detailRow = buildDetailRow(currentServer, false);
+        if (!wasQueried && currentServer.hasQueriedMods) {
+          detailRow = buildDetailRow(currentServer, false);
+        }
+        tr.after(detailRow);
       }
     }
   });
@@ -679,15 +685,21 @@ function buildActionCell(tr, server, isFavoritesView) {
   tdAction.appendChild(pingBtn);
 
   const btn = document.createElement("button");
+  btn.type = "button";
   btn.className = "btn-connect";
   btn.textContent = "Connect";
   btn.addEventListener("click", async () => {
     const currentServer = tr._serverModel || server;
     if (currentServer._removed) return;
-    const { connectToServer } = await import("./serverBrowser.js");
-    connectToServer(currentServer.ip, currentServer.port, {
-      serverContext: currentServer,
-    });
+    try {
+      const { connectToServer } = await import("./serverBrowser.js");
+      await connectToServer(currentServer.ip, currentServer.port, {
+        serverContext: currentServer,
+      });
+    } catch (err) {
+      console.error("Failed to connect to server:", err);
+      showToast(`Failed to connect: ${err.message || "Unknown error"}`, "#ff5a5f", "alert");
+    }
   });
   tdAction.appendChild(btn);
 
@@ -766,7 +778,7 @@ export function buildServerRow(server, isFavoritesView = false) {
   const ipSpan = document.createElement("span");
   ipSpan.className = "ip-cell";
   ipSpan.title = "Click to copy address";
-  ipSpan.textContent = serverKey;
+  ipSpan.textContent = formatAddress(server.ip, server.port);
   const copyIcon = document.createElement("app-icon");
   copyIcon.setAttribute("name", "copy");
   ipSpan.appendChild(copyIcon);
@@ -775,19 +787,13 @@ export function buildServerRow(server, isFavoritesView = false) {
   ipSpan.setAttribute("aria-label", "Copy IP Address");
   ipSpan.addEventListener("click", () => {
     const currentServer = tr._serverModel || server;
-    copyToClipboard(
-      favoriteKey(currentServer.ip, currentServer.port) ||
-        `${currentServer.ip}:${currentServer.port}`,
-    );
+    copyToClipboard(formatAddress(currentServer.ip, currentServer.port));
   });
   ipSpan.addEventListener("keydown", (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       const currentServer = tr._serverModel || server;
-      copyToClipboard(
-        favoriteKey(currentServer.ip, currentServer.port) ||
-          `${currentServer.ip}:${currentServer.port}`,
-      );
+      copyToClipboard(formatAddress(currentServer.ip, currentServer.port));
     }
   });
   tdIp.appendChild(ipSpan);

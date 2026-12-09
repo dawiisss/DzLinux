@@ -67,13 +67,10 @@ describe("modManager", () => {
       expect(result).toBeNull();
     });
 
-    test("resolves absolute path within modDirectory", () => {
-      // path.join('/workshop/content/221100', '/etc/passwd') = '/workshop/content/221100/etc/passwd'
-      // path.resolve of that stays the same, and it starts with the modDirectory
-      // Note: path.join strips leading / on the second arg, so this is actually allowed by the current code
-      const result = safeModPath("/workshop/content/221100", "/etc/passwd");
-      // This is actually a known limitation - path.join concatenates, doesn't treat as absolute
-      expect(result).toBe("/workshop/content/221100/etc/passwd");
+    test("rejects non-numeric or absolute paths passed as modId", () => {
+      expect(safeModPath("/workshop/content/221100", "/etc/passwd")).toBeNull();
+      expect(safeModPath("/workshop/content/221100", "")).toBeNull();
+      expect(safeModPath("/workshop/content/221100", ".")).toBeNull();
     });
   });
 

@@ -1,14 +1,26 @@
 const steamworks = require("steamworks.js");
 let client = null;
 
-process.on("SIGTERM", () => {
+function shutdownAndExit() {
   if (client) {
     try {
       client.localplayer.disconnect();
     } catch {}
   }
   process.exit(0);
-});
+}
+
+process.on("SIGTERM", shutdownAndExit);
+process.on("disconnect", shutdownAndExit);
+
+function safeSend(message) {
+  if (process.connected === false || typeof process.send !== "function") return;
+  try {
+    process.send(message);
+  } catch {
+    // Parent IPC channel closed
+  }
+}
 
 function init() {
   if (client) return true;
@@ -22,18 +34,20 @@ function init() {
 
 function safeBigInt(val) {
   try {
-    return BigInt(val);
+    const parsed = BigInt(val);
+    return parsed > 0n ? parsed : null;
   } catch {
     return null;
   }
 }
 
 process.on("message", async (msg) => {
+  if (!msg || typeof msg !== "object") return;
   const { id, type, payload } = msg;
 
   if (type === "init") {
     const success = init();
-    process.send({
+    safeSend({
       id,
       result: success,
       error: success ? undefined : "Failed to init steamworks",
@@ -42,48 +56,48 @@ process.on("message", async (msg) => {
   }
 
   if (!init()) {
-    process.send({ id, error: "Failed to init steamworks" });
+    safeSend({ id, error: "Failed to init steamworks" });
     return;
   }
 
   try {
     if (type === "getUserProfile") {
       const name = client.localplayer.getName();
-      process.send({ id, result: { name } });
+      safeSend({ id, result: { name } });
     } else if (type === "subscribeMod") {
       const bigId = safeBigInt(payload);
       if (!bigId) {
-        process.send({ id, error: "Invalid mod ID" });
+        safeSend({ id, error: "Invalid mod ID" });
         return;
       }
       await client.workshop.subscribe(bigId);
       await client.workshop.download(bigId, true);
-      process.send({ id, result: true });
+      safeSend({ id, result: true });
     } else if (type === "unsubscribeMod") {
       const bigId = safeBigInt(payload);
       if (!bigId) {
-        process.send({ id, error: "Invalid mod ID" });
+        safeSend({ id, error: "Invalid mod ID" });
         return;
       }
       await client.workshop.unsubscribe(bigId);
-      process.send({ id, result: true });
+      safeSend({ id, result: true });
     } else if (type === "getModState") {
       const bigId = safeBigInt(payload);
       if (!bigId) {
-        process.send({ id, error: "Invalid mod ID" });
+        safeSend({ id, error: "Invalid mod ID" });
         return;
       }
       const state = client.workshop.state(bigId);
-      process.send({ id, result: state });
+      safeSend({ id, result: state });
     } else if (type === "getDownloadProgress") {
       const bigId = safeBigInt(payload);
       if (!bigId) {
-        process.send({ id, result: null });
+        safeSend({ id, result: null });
         return;
       }
       const info = client.workshop.downloadInfo(bigId);
       if (info && info.total > 0n) {
-        process.send({
+        safeSend({
           id,
           result: {
             progress: Number(info.current) / Number(info.total),
@@ -92,7 +106,7 @@ process.on("message", async (msg) => {
           },
         });
       } else {
-        process.send({ id, result: null });
+        safeSend({ id, result: null });
       }
     } else if (type === "getSubscribedMods") {
       const MAX_SUBSCRIBED = 5000;
@@ -103,11 +117,11 @@ process.on("message", async (msg) => {
         );
       }
       const result = items.slice(0, MAX_SUBSCRIBED).map((i) => i.toString());
-      process.send({ id, result });
+      safeSend({ id, result });
     } else {
-      process.send({ id, error: `Unknown message type: ${type}` });
+      safeSend({ id, error: `Unknown message type: ${type}` });
     }
   } catch (e) {
-    process.send({ id, error: e.message });
+    safeSend({ id, error: e.message });
   }
 });

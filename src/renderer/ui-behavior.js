@@ -313,19 +313,25 @@ export function populateCountryFilterDropdown(onlyUpdateVisibility = false) {
   const dropdown = document.getElementById("ms-dropdown-country");
   if (!dropdown) return;
 
-  const countries = new Set();
-  state.allServers.forEach((s) => {
-    if (s.country && serverPassesFilters(s, true)) {
-      countries.add(s.country.toUpperCase());
-    }
-  });
-
-  const filterGroup = dropdown.closest(".filter-group");
+  const trigger = document.getElementById("ms-trigger-country");
+  const filterGroup = trigger ? trigger.closest(".filter-group") : dropdown.closest(".filter-group");
   if (filterGroup) {
     filterGroup.style.display = "";
   }
 
   if (onlyUpdateVisibility) return;
+
+  const countries = new Set();
+  let hasEuropeServers = false;
+  state.allServers.forEach((s) => {
+    if (s.country && serverPassesFilters(s, true)) {
+      const code = s.country.toUpperCase();
+      countries.add(code);
+      if (!hasEuropeServers && EU_COUNTRIES.has(code)) {
+        hasEuropeServers = true;
+      }
+    }
+  });
 
   const sortedCountries = Array.from(countries).sort();
 
@@ -333,15 +339,6 @@ export function populateCountryFilterDropdown(onlyUpdateVisibility = false) {
   const savedScrollTop = dropdown.scrollTop;
 
   dropdown.replaceChildren();
-
-  // Check if there are active European servers (excl. RU) to render the virtual option
-  const hasEuropeServers = state.allServers.some((s) => {
-    return (
-      s.country &&
-      EU_COUNTRIES.has(s.country.toUpperCase()) &&
-      serverPassesFilters(s, true)
-    );
-  });
 
   if (hasEuropeServers) {
     const euLabel = document.createElement("label");
@@ -401,6 +398,7 @@ export function triggerFiltering() {
   if (state.settings && state.settings.autoSaveFilters) {
     saveFiltersToSettings().catch((err) => {
       console.error("Failed to automatically save filters:", err);
+      showToast("Failed to save filter preferences", "#ff5a5f", "alert");
     });
   }
 }
@@ -690,10 +688,21 @@ export function initUIBehavior() {
   if (aboutCloseBtn) aboutCloseBtn.addEventListener("click", closeAboutModal);
 
   const openLogFileLink = document.getElementById("openLogFileLink");
-  if (openLogFileLink)
-    openLogFileLink.addEventListener("click", () =>
-      window.api.app.openLogFile(),
-    );
+  if (openLogFileLink) {
+    const openLog = () => {
+      window.api.app.openLogFile().catch((err) => {
+        console.error("Failed to open log file:", err);
+        showToast("Failed to open log file", "#ff5a5f", "alert");
+      });
+    };
+    openLogFileLink.addEventListener("click", openLog);
+    openLogFileLink.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openLog();
+      }
+    });
+  }
 
   document
     .querySelectorAll("#tabs button, .sidebar-tabs button")
@@ -827,14 +836,43 @@ export function initUIBehavior() {
   });
 
   document.querySelectorAll(".external-link").forEach((el) => {
-    el.addEventListener("click", () => {
+    const openLink = () => {
       const url = el.getAttribute("data-url");
       if (url) {
         window.api.ui.openExternal(url).catch((err) => {
           console.error("Failed to open external link:", err);
+          showToast("Failed to open external link", "#ff5a5f", "alert");
         });
       }
+    };
+    el.addEventListener("click", openLink);
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openLink();
+      }
     });
+  });
+
+  // Escape key dismissal for custom modals and multiselect dropdowns
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    ["map", "country"].forEach((name) => {
+      const dd = document.getElementById("ms-dropdown-" + name);
+      const tr = document.getElementById("ms-trigger-" + name);
+      if (dd && dd.style.display === "block") {
+        dd.style.display = "none";
+        if (tr) tr.classList.remove("active");
+      }
+    });
+    const aboutModal = document.getElementById("aboutModal");
+    if (aboutModal && aboutModal.style.display === "flex") closeAboutModal();
+    const directModal = document.getElementById("directConnectModal");
+    if (directModal && directModal.style.display === "flex") closeDirectConnectModal();
+    const updateModal = document.getElementById("updateModal");
+    if (updateModal && updateModal.style.display === "flex") updateModal.style.display = "none";
+    const crashModal = document.getElementById("crashDiagnosticModal");
+    if (crashModal && crashModal.style.display === "flex") crashModal.style.display = "none";
   });
 }
 

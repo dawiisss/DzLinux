@@ -22,12 +22,18 @@ function notify(server) {
   document.dispatchEvent(new CustomEvent("dzlinux:server-mods-updated", { detail: { server } }));
 }
 
+function findServerByKey(key) {
+  const indexed = state.serversByKey?.get(key);
+  if (indexed && !indexed._removed) return indexed;
+  return state.allServers.find((item) => (item._favKey || favoriteKey(item.ip, item.port)) === key);
+}
+
 function publishResult(server, consumers = []) {
   const targets = new Set([server, ...consumers]);
   // Browser refreshes can replace entries while a query is pending. Resolve
   // the current object at completion, including entries that were never rendered.
-  const key = favoriteKey(server.ip, server.port);
-  const current = state.allServers.find(item => favoriteKey(item.ip, item.port) === key);
+  const key = server._favKey || favoriteKey(server.ip, server.port);
+  const current = findServerByKey(key);
   if (current) targets.add(current);
   const fields = ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed"];
   // Update every object before notifying views, which may synchronously read
@@ -67,12 +73,12 @@ function cancelEntry(entry) {
 // Explicit and automatic queries share ownership by address, even when Browser
 // and Favorites use different objects and row IDs for that address.
 export function beginServerModRefresh(server) {
-  const key = favoriteKey(server.ip, server.port);
+  const key = server._favKey || favoriteKey(server.ip, server.port);
   const previous = pending.get(key);
   const consumers = new Set(previous?.consumers || []);
   if (previous) cancelEntry(previous);
   consumers.add(server);
-  const browser = state.allServers.find((item) => favoriteKey(item.ip, item.port) === key);
+  const browser = findServerByKey(key);
   if (browser) consumers.add(browser);
   const entry = { key, server, consumers, explicit: true, cancelled: false };
   entry.promise = new Promise(resolve => { entry.resolve = resolve; });

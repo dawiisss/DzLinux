@@ -93,7 +93,7 @@ async function observe(entry, owner) {
   request.promise = (async () => {
     const result = await query(entry, controller);
     if (cancelled(controller)) return null;
-    const current = (await repository.getSnapshot()).entries.find((item) => item.id === entry.id && key(item) === key(entry));
+    const current = data.entries.find((item) => item.id === entry.id && key(item) === key(entry));
     if (!current || cancelled(controller)) return null;
     const online = result?.status === "online";
     const observation = { status: online ? "online" : "unreachable", checking: false, attemptedAt, completedAt: Date.now(),
@@ -119,20 +119,26 @@ async function observe(entry, owner) {
 function refresh(owner, ids, id) {
   requestId(id);
   if (ids !== null && (!Array.isArray(ids) || ids.length > 1000 || ids.some((value) => typeof value !== "string"))) throw new Error("Invalid Favorites selection");
-  if (batches.has(owner)) return batches.get(owner).promise;
+  const existingBatch = batches.get(owner);
+  if (existingBatch) {
+    if (existingBatch.id === id) return existingBatch.promise;
+    cancel(owner, existingBatch.id);
+  }
   const batch = { id, cancelled: false, promise: null };
   batches.set(owner, batch);
+  const idSet = ids === null ? null : new Set(ids);
   batch.promise = (async () => {
     const document = await repository.getSnapshot();
     if (document.dataRevision >= data.dataRevision) data = document;
-    const targets = document.entries.filter((entry) => ids === null || ids.includes(entry.id));
+    const targets = idSet === null ? [...document.entries] : document.entries.filter((entry) => idSet.has(entry.id));
     let checked = 0; let unreachable = 0; let next = 0;
     const progress = () => events.emit("progress", { owner, requestId: id, checked, unreachable, total: targets.length, cancelled: batch.cancelled });
     progress();
     await Promise.all(Array.from({ length: Math.min(8, targets.length) }, async () => {
       while (!batch.cancelled && next < targets.length) {
         const entry = targets[next++];
-        if (!data.entries.some((item) => item.id === entry.id)) continue;
+        const activeIds = new Set(data.entries.map((item) => item.id));
+        if (!activeIds.has(entry.id)) continue;
         const pending = observe(entry, owner); publish();
         const result = await pending;
         if (batch.cancelled) return;

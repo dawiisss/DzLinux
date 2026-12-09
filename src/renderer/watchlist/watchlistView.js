@@ -1,5 +1,6 @@
 import { element, button } from "./dialog.js";
 import { describeCondition } from "./watchlistEditor.js";
+import { formatAddress } from "../favoriteIdentity.js";
 
 export function relativeTime(timestamp, now = Date.now()) {
   if (!timestamp) return "Not checked yet";
@@ -89,7 +90,7 @@ export function createWatchlistView(tbody, onAction) {
       }
       row._entry = entry;
       row.querySelector(".watch-name").textContent = entry.observation?.name || entry.name || "Unknown server";
-      row.querySelector(".watch-address").textContent = `${entry.ip}:${entry.port}`;
+      row.querySelector(".watch-address").textContent = formatAddress(entry.ip, entry.port);
       const observation = entry.observation;
       const known = observation?.status === "online";
       const players = known ? observation.players : observation?.lastKnownPlayers;

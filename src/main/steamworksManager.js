@@ -43,7 +43,10 @@ async function lockAndDelayForLaunch() {
 
 function init() {
   if (launchLockCount > 0) return false;
-  if (worker) return true;
+  if (worker) {
+    if (shutdownPromises.has(worker)) return false;
+    return true;
+  }
   try {
     const child = fork(path.join(__dirname, "steamworksWorker.js"));
     worker = child;
@@ -138,7 +141,9 @@ function shutdown() {
 const REQUEST_TIMEOUT = 30000; // 30 seconds
 
 async function sendRequest(type, payload) {
-  if (!init() || !worker) throw new Error("Worker not initialized");
+  if (!init() || !worker || shutdownPromises.has(worker)) {
+    throw new Error("Worker not initialized");
+  }
   const activeWorker = worker;
   return new Promise((resolve, reject) => {
     const id = msgIdCounter++;

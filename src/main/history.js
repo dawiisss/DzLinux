@@ -3,7 +3,7 @@ const path = require("node:path");
 const os = require("node:os");
 const { randomUUID } = require("node:crypto");
 const { writeJsonAtomically } = require("./fileUtils");
-const { validateServerAddress, isValidActivityId, sanitizeHistoryPayload } = require("./validation");
+const { validateServerAddress, isValidActivityId, sanitizeHistoryPayload, canonicalHost } = require("./validation");
 
 let userDataPath;
 try {
@@ -56,9 +56,10 @@ function normalizeStore(parsed, now) {
       seen.add(entry.id);
       return true;
     });
-    const id = value.ip + ":" + Number(value.port);
+    const host = canonicalHost(value.ip);
+    const id = host + ":" + Number(value.port);
     const record = {
-      id, ip: value.ip, port: Number(value.port),
+      id, ip: host, port: Number(value.port),
       queryPort: value.queryPort == null ? null : Number(value.queryPort),
       name: text(value.name, 200) || id,
       map: text(value.map, 100),
@@ -213,7 +214,8 @@ function recordConnection(payload) {
     if (settings.enableHistory === false || settings.showHistoryTab === false) {
       return { changed: false, value: null };
     }
-    const id = server.ip + ":" + server.port;
+    const host = canonicalHost(server.ip);
+    const id = host + ":" + server.port;
     let record = store.records.find((entry) => entry.id === id);
     if (server.updateOnly) {
       const entry = record?.snapshots.find((snapshot) => snapshot.id === server.activityId);
@@ -225,7 +227,7 @@ function recordConnection(payload) {
     const now = Date.now();
     if (!record) {
       record = {
-        id, ip: server.ip, port: server.port, queryPort: server.queryPort || null,
+        id, ip: host, port: server.port, queryPort: server.queryPort || null,
         name: server.name || id, map: server.map || "", lastJoined: null,
         playCount: 0, lastPing: null, lastPlayers: null, maxPlayers: null,
         lastActivityId: null, snapshots: [],
@@ -267,9 +269,11 @@ function deleteHistoryRecord(id) {
 }
 
 function clearAllHistory() {
-  return transact((store) => {
-    store.records = [];
-    return { changed: true, value: [] };
+  return enqueue(async () => {
+    const emptyStore = { schemaVersion: 2, records: [] };
+    await writeJsonAtomically(HISTORY_FILE, emptyStore);
+    memoryHistory = emptyStore;
+    return [];
   });
 }
 

@@ -39,14 +39,18 @@ async function getSnapshot() {
 }
 async function mutate(change) {
   await initialize();
+  let modified = true;
   const document = await settings.updateSettings((current) => {
     favoriteModel.validate(current);
-    change(current);
+    if (change(current) === false) {
+      modified = false;
+      return;
+    }
     current.favoritesRevision++;
     favoriteModel.validate(current);
   });
   const snapshot = dto(document);
-  events.emit("changed", snapshot);
+  if (modified) events.emit("changed", snapshot);
   return snapshot;
 }
 function existing(document, id) {
@@ -108,7 +112,8 @@ async function learn(id, identity, result, currentRequest = () => true) {
   if (Object.keys(metadata).every((field) => entry[field] === metadata[field])) return;
   return mutate((document) => {
     const current = document.favorites.find((item) => item.id === id && favoriteModel.key(item) === favoriteModel.key(identity));
-    if (current && currentRequest()) Object.assign(current, metadata);
+    if (!current || !currentRequest()) return false;
+    Object.assign(current, metadata);
   });
 }
 async function flush() { if (initialization) await initialization.catch(() => {}); await settings.flushSettings(); }

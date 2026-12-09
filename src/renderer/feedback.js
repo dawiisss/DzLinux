@@ -16,18 +16,17 @@ export function showToast(message, borderHex = "var(--accent)", icon = "clipboar
     });
   }
 
-  let iconHtml = icon;
-  if (typeof icon === "string" && !icon.trim().startsWith("<")) {
-    if (/^[a-z0-9-]+$/.test(icon)) {
-      iconHtml = `<app-icon name="${icon}" style="width: 1.1rem; height: 1.1rem; vertical-align: middle;"></app-icon>`;
-    } else {
-      // Fallback: render the original string (like an emoji) directly as text
-      iconHtml = icon;
-    }
-  }
-
   const iconSpan = document.createElement("span");
-  iconSpan.innerHTML = iconHtml;
+  if (typeof icon === "string" && /^[a-z0-9-]+$/.test(icon)) {
+    const appIcon = document.createElement("app-icon");
+    appIcon.setAttribute("name", icon);
+    appIcon.style.width = "1.1rem";
+    appIcon.style.height = "1.1rem";
+    appIcon.style.verticalAlign = "middle";
+    iconSpan.appendChild(appIcon);
+  } else if (typeof icon === "string") {
+    iconSpan.textContent = icon;
+  }
   toast.appendChild(iconSpan);
   toast.appendChild(document.createTextNode("\u00A0 \u00A0 "));
   toast.appendChild(document.createTextNode(message));
@@ -41,30 +40,43 @@ export function showToast(message, borderHex = "var(--accent)", icon = "clipboar
   }, 3000);
 }
 
-export function copyToClipboard(text) {
+export function copyToClipboard(text, successMessage = "IP address copied to system clipboard") {
   navigator.clipboard.writeText(text).then(() => {
-    showToast("IP address copied to system clipboard", "#2ec4b6", "clipboard");
+    showToast(successMessage, "#2ec4b6", "clipboard");
   }).catch((err) => {
     console.error("Clipboard copy failed", err);
     showToast("Failed to copy to clipboard", "#ef233c", "alert");
   });
 }
 
+let activeConfirmCleanup = null;
+
 export function showConfirmModal(message) {
+  if (activeConfirmCleanup) {
+    activeConfirmCleanup(false);
+  }
   return new Promise((resolve) => {
     const overlay = document.getElementById("confirmModal");
     const msgEl = document.getElementById("confirmModalMessage");
     const okBtn = document.getElementById("confirmModalOkBtn");
     const cancelBtn = document.getElementById("confirmModalCancelBtn");
+    const previousFocus = document.activeElement;
 
     msgEl.textContent = message;
     overlay.style.display = "flex";
 
     const cleanup = (result) => {
+      if (activeConfirmCleanup === cleanup) {
+        activeConfirmCleanup = null;
+      }
       overlay.style.display = "none";
       okBtn.removeEventListener("click", onOk);
       cancelBtn.removeEventListener("click", onCancel);
       overlay.removeEventListener("click", onOverlayClick);
+      document.removeEventListener("keydown", onKeyDown);
+      if (previousFocus && typeof previousFocus.focus === "function") {
+        previousFocus.focus();
+      }
       resolve(result);
     };
 
@@ -73,9 +85,20 @@ export function showConfirmModal(message) {
     const onOverlayClick = (e) => {
       if (e.target === overlay) cleanup(false);
     };
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        cleanup(false);
+      }
+    };
 
+    activeConfirmCleanup = cleanup;
     okBtn.addEventListener("click", onOk);
     cancelBtn.addEventListener("click", onCancel);
     overlay.addEventListener("click", onOverlayClick);
+    document.addEventListener("keydown", onKeyDown);
+    if (typeof cancelBtn.focus === "function") {
+      cancelBtn.focus();
+    }
   });
 }

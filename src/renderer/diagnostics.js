@@ -167,7 +167,10 @@ export async function loadDiagnostics() {
             .then(() => {
               showToast("Log snippet copied to clipboard", "#2ec4b6", "clipboard");
             })
-            .catch(() => {});
+            .catch((err) => {
+              console.error("Failed to copy log snippet:", err);
+              showToast("Failed to copy log snippet", "#ff5a5f", "alert");
+            });
         });
         actionsRow.appendChild(copyBtn);
         card.appendChild(actionsRow);

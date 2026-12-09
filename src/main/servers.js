@@ -38,7 +38,7 @@ async function loadServerCache() {
       const servers = data.servers
         .filter((s) => s && s.isFavoritePlaceholder !== true && hasValidSourceAddress(s))
         .map((s, idx) => ({
-          id: `custom-${s.ip.replace(/\./g, "-")}-${s.port}`,
+          id: `custom-${String(s.ip).replace(/[.:]/g, "-")}-${s.port}`,
           isFavoritePlaceholder: false,
           originalIndex: idx,
           name: optionalText(s.name) || "Unknown Server",
@@ -244,6 +244,8 @@ async function axiosGetWithRetry(url, options = {}, retries = 3) {
   for (let attempt = 1; attempt <= retries; attempt++) {
     try {
       return await axios.get(url, {
+        maxContentLength: 20 * 1024 * 1024,
+        maxBodyLength: 20 * 1024 * 1024,
         ...options,
         timeout: options.timeout || 10000,
       });
@@ -394,7 +396,7 @@ function buildPhonebookServers(allCustomData, modsMetadataCache, serversMap) {
             : [];
 
       servers.push({
-        id: `custom-${custom.ip.replace(/\./g, "-")}-${custom.port}`,
+        id: `custom-${String(custom.ip).replace(/[.:]/g, "-")}-${custom.port}`,
         originalIndex: servers.length,
         name: custom.name || "Unknown Server",
         ip: custom.ip,
@@ -448,7 +450,7 @@ function injectFavoritesPlaceholders(servers, favorites, serversMap) {
       if (!exists) {
         seen.add(mapKey);
         added.push({
-          id: `fav-${ip.replace(/\./g, "-")}-${port}`,
+          id: `fav-${String(ip).replace(/[.:]/g, "-")}-${port}`,
           isFavoritePlaceholder: true,
           name: typeof fav.name === "string" && fav.name.trim() ? fav.name.slice(0, 200) : "Favorited Server",
           ip: ip,
@@ -505,7 +507,7 @@ async function fetchAndApplyMonetization(servers, allowNetwork = true) {
       try {
         const ghRes = await axios.get(
           "https://raw.githubusercontent.com/dawiisss/DzLinux/main/monetized_ips.json",
-          { timeout: 5000 }
+          { timeout: 5000, maxContentLength: 5 * 1024 * 1024, maxBodyLength: 5 * 1024 * 1024 }
         );
         let ips = ghRes.data;
         if (typeof ips === 'string') {
@@ -517,7 +519,7 @@ async function fetchAndApplyMonetization(servers, allowNetwork = true) {
         console.warn("GitHub fetch failed, falling back to old.bohemia.net:", err.message);
         const bohemiaRes = await axios.get(
           "https://old.bohemia.net/monetization/approved/dayz",
-          { timeout: 5000 },
+          { timeout: 5000, maxContentLength: 5 * 1024 * 1024, maxBodyLength: 5 * 1024 * 1024 },
         );
         const html = bohemiaRes.data;
         monetizedSet = new Set();
@@ -585,9 +587,9 @@ async function fetchAndApplyVerifiedIps(servers, allowNetwork) {
       console.log("Fetching Verified IPs List...");
       const res = await axios.get(
         "https://raw.githubusercontent.com/dawiisss/DzLinux/main/verified_ips.json",
-        { timeout: 5000 },
+        { timeout: 5000, maxContentLength: 5 * 1024 * 1024, maxBodyLength: 5 * 1024 * 1024 },
       );
-      verifiedServers = res.data.verified_servers;
+      verifiedServers = res.data?.verified_servers;
       if (Array.isArray(verifiedServers)) {
         await saveVerifiedIpsCache(verifiedServers);
         console.log(
@@ -599,7 +601,9 @@ async function fetchAndApplyVerifiedIps(servers, allowNetwork) {
     if (Array.isArray(verifiedServers)) {
       const verifiedMap = new Map();
       verifiedServers.forEach(v => {
-        verifiedMap.set(`${v.ip}:${v.port}`, v.community);
+        if (v && typeof v === "object" && v.ip && v.port && v.community) {
+          verifiedMap.set(`${v.ip}:${v.port}`, v.community);
+        }
       });
       servers.forEach((s) => {
         const community = verifiedMap.get(`${s.ip}:${s.port}`);
@@ -614,19 +618,29 @@ async function fetchAndApplyVerifiedIps(servers, allowNetwork) {
 }
 
 let currentGenerationId = null;
+let unnumberedGenerationSeq = 0;
 
-async function projectUserServerView(sourceServers, settings, isAborted, allowNetwork) {
+async function projectUserServerView(sourceServers, settings, isAborted, allowNetwork, modsMetadataCache = null) {
   const serversMap = new Map();
   const projected = sourceServers.map((s, idx) => {
+    const serverKey = `${s.ip}:${s.port}`;
+    const cachedModEntry = modsMetadataCache && modsMetadataCache[serverKey];
+    const mods =
+      cachedModEntry && Array.isArray(cachedModEntry.mods) && cachedModEntry.mods.length > 0
+        ? [...cachedModEntry.mods]
+        : Array.isArray(s.mods)
+          ? [...s.mods]
+          : [];
     const clone = {
       ...s,
-      id: `custom-${s.ip.replace(/\./g, "-")}-${s.port}`,
+      id: `custom-${String(s.ip).replace(/[.:]/g, "-")}-${s.port}`,
       isFavoritePlaceholder: false,
       originalIndex: idx,
-      mods: Array.isArray(s.mods) ? [...s.mods] : [],
+      mods,
+      modded: s.modded || mods.length > 0,
     };
     delete clone.verifiedCommunity;
-    serversMap.set(`${clone.ip}:${clone.port}`, idx);
+    serversMap.set(serverKey, idx);
     return clone;
   });
 
@@ -652,12 +666,20 @@ async function projectUserServerView(sourceServers, settings, isAborted, allowNe
 async function fetchDayZServers(arg1, arg2) {
   const onBatchReceived = typeof arg1 === "function" ? arg1 : null;
   const generationId = typeof arg1 === "function" ? arg2 : arg1;
-  currentGenerationId = generationId;
-  const isAborted = () => generationId !== undefined && currentGenerationId !== generationId;
+  const effectiveGenerationId =
+    generationId !== undefined ? generationId : Symbol(`fetch-${++unnumberedGenerationSeq}`);
+  currentGenerationId = effectiveGenerationId;
+  const isAborted = () => currentGenerationId !== effectiveGenerationId;
   const cancelled = { servers: [], hostedAvailable: false };
 
-  async function finish(source, settings, hostedAvailable) {
-    const servers = await projectUserServerView(source, settings, isAborted, hostedAvailable);
+  async function finish(source, settings, hostedAvailable, modsMetadataCache = null) {
+    const servers = await projectUserServerView(
+      source,
+      settings,
+      isAborted,
+      hostedAvailable,
+      modsMetadataCache,
+    );
     if (isAborted()) return cancelled;
     if (onBatchReceived && servers.length) onBatchReceived(servers, generationId);
     return { servers, hostedAvailable };
@@ -669,7 +691,11 @@ async function fetchDayZServers(arg1, arg2) {
     settingsManager.loadSettingsAsync(),
   ]);
   if (isAborted()) return cancelled;
-  if (cachedSource?.fresh) return finish(cachedSource.servers, settings, true);
+  if (cachedSource?.fresh) {
+    const modsMetadataCache = await loadModsMetadataCache();
+    if (isAborted()) return cancelled;
+    return finish(cachedSource.servers, settings, true, modsMetadataCache);
+  }
 
   const [hostedData, customData, modsMetadataCache] = await Promise.all([
     fetchHostedServers(),

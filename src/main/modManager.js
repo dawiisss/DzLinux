@@ -294,7 +294,10 @@ async function executeModScan(scanId, modDir, shouldAbort) {
                   ? folder.name
                   : String(folder);
             const isNumericId = /^\d+$/.test(folderName);
-            if (isNumericId && subscribedSet && !subscribedSet.has(folderName)) {
+            if (!isNumericId) {
+              continue;
+            }
+            if (subscribedSet && !subscribedSet.has(folderName)) {
               continue;
             }
 
@@ -500,17 +503,23 @@ async function getFolderSizeDetailed(dirPath, shouldAbort = () => false) {
               if (shouldAbort()) break;
               const { filePath, isSymLink } = filePaths[fileIndex++];
               try {
-                const st = await withFsSlot(() => fsPromises.stat(filePath));
+                const st = await withFsSlot(() =>
+                  isSymLink && typeof fsPromises.lstat === "function"
+                    ? fsPromises.lstat(filePath)
+                    : fsPromises.stat(filePath),
+                );
                 if (st && typeof st.isDirectory === "function" && st.isDirectory()) {
                   if (!isSymLink) {
                     dirQueue.push(filePath);
                   }
-                } else if (st && typeof st.size === "number") {
+                } else if (!isSymLink && st && typeof st.size === "number") {
                   sizeBytes += st.size;
                 }
               } catch (err) {
-                complete = false;
-                errorCode = errorCode || boundedErrorCode(err);
+                if (!isSymLink) {
+                  complete = false;
+                  errorCode = errorCode || boundedErrorCode(err);
+                }
               }
             }
           })(),
@@ -539,23 +548,44 @@ function safeModPath(modDirectory, modId) {
   if (typeof modDirectory !== "string" || modDirectory.trim() === "") {
     return null;
   }
+  if (!validateModId(String(modId))) {
+    return null;
+  }
   const baseResolved = path.resolve(modDirectory);
-  const resolved = path.resolve(path.join(baseResolved, modId));
+  const resolved = path.resolve(path.join(baseResolved, String(modId)));
   const prefix = baseResolved.endsWith(path.sep) ? baseResolved : baseResolved + path.sep;
-  if (!resolved.startsWith(prefix) && resolved !== baseResolved) {
+  if (!resolved.startsWith(prefix)) {
     return null;
   }
   return resolved;
+}
+
+async function resolveSafeModDirectory(modDirectory, modId) {
+  const modPath = safeModPath(modDirectory, modId);
+  if (!modPath) return null;
+  try {
+    const lst = await fs.promises.lstat(modPath);
+    if (!lst || (typeof lst.isSymbolicLink === "function" && lst.isSymbolicLink()) || !lst.isDirectory()) {
+      return null;
+    }
+    const baseReal = await fs.promises.realpath(modDirectory);
+    const targetReal = await fs.promises.realpath(modPath);
+    const prefix = baseReal.endsWith(path.sep) ? baseReal : baseReal + path.sep;
+    if (!targetReal.startsWith(prefix)) {
+      return null;
+    }
+    return targetReal;
+  } catch {
+    return null;
+  }
 }
 
 // Open folder in system file explorer
 async function openModFolder(modId) {
   if (!validateModId(modId)) return false;
   const settings = await settingsManager.loadSettingsAsync();
-  const modPath = safeModPath(settings.modDirectory, modId);
+  const modPath = await resolveSafeModDirectory(settings.modDirectory, modId);
   if (!modPath) return false;
-  const pathExists = await fs.promises.access(modPath).then(() => true).catch(() => false);
-  if (!pathExists) return false;
   shell.openPath(modPath).catch(console.error);
   return true;
 }
@@ -564,10 +594,8 @@ async function openModFolder(modId) {
 async function deleteMod(modId) {
   if (!validateModId(modId)) return false;
   const settings = await settingsManager.loadSettingsAsync();
-  const modPath = safeModPath(settings.modDirectory, modId);
+  const modPath = await resolveSafeModDirectory(settings.modDirectory, modId);
   if (!modPath) return false;
-  const pathExists = await fs.promises.access(modPath).then(() => true).catch(() => false);
-  if (!pathExists) return false;
   try {
     await fs.promises.rm(modPath, { recursive: true, force: true });
     return true;
@@ -578,25 +606,35 @@ async function deleteMod(modId) {
 }
 
 // Query Steam Web API to check if mods are outdated
-async function checkModUpdates(mods, detailed = false) {
+async function checkModUpdates(mods, detailed = false, options = {}) {
+  const signal = options && options.signal ? options.signal : undefined;
   if (!mods || mods.length === 0) {
     return detailed ? { outdatedMods: [], totalChecked: 0 } : [];
   }
 
-  const modsMap = new Map(mods.map((m) => [m.id, m]));
+  const normalizedMods = mods
+    .filter((m) => m && validateModId(String(m.id ?? "")))
+    .slice(0, 1000)
+    .map((m) => ({ ...m, id: String(m.id) }));
+  if (normalizedMods.length === 0) {
+    return detailed ? { outdatedMods: [], totalChecked: 0 } : [];
+  }
+
+  const modsMap = new Map(normalizedMods.map((m) => [m.id, m]));
 
   // We can only query a batch of mods at once. Steam usually allows ~100.
   // For simplicity, we process them in chunks of 50.
   const chunkSize = 50;
   const outdatedMods = [];
   const settings = await settingsManager.loadSettingsAsync();
-  if (!settings.modDirectory) {
+  if (!settings.modDirectory || signal?.aborted) {
     return detailed ? { outdatedMods: [], totalChecked: 0 } : [];
   }
   let totalChecked = 0;
 
-  for (let i = 0; i < mods.length; i += chunkSize) {
-    const chunk = mods.slice(i, i + chunkSize);
+  for (let i = 0; i < normalizedMods.length; i += chunkSize) {
+    if (signal?.aborted) break;
+    const chunk = normalizedMods.slice(i, i + chunkSize);
     const formData = new URLSearchParams();
     formData.append("itemcount", chunk.length.toString());
     chunk.forEach((mod, index) => {
@@ -610,18 +648,24 @@ async function checkModUpdates(mods, detailed = false) {
         {
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           timeout: 5000,
+          maxContentLength: 5 * 1024 * 1024,
+          maxBodyLength: 5 * 1024 * 1024,
+          signal,
         },
       );
+      if (signal?.aborted) break;
 
       if (
         response.data &&
         response.data.response &&
-        response.data.response.publishedfiledetails
+        Array.isArray(response.data.response.publishedfiledetails)
       ) {
         for (const detail of response.data.response.publishedfiledetails) {
-          if (detail.result === 1) {
+          if (signal?.aborted) break;
+          if (detail && detail.result === 1) {
+            const modId = String(detail.publishedfileid ?? "");
+            if (!validateModId(modId)) continue;
             totalChecked++;
-            const modId = detail.publishedfileid;
             const timeUpdated = detail.time_updated; // Unix timestamp in seconds
 
             // Compare with local mod's meta.cpp or folder mtime
@@ -657,6 +701,7 @@ async function checkModUpdates(mods, detailed = false) {
         }
       }
     } catch (e) {
+      if (signal?.aborted) break;
       console.error(
         `Failed to fetch ${detailed ? "detailed " : ""}mod updates from Steam API`,
         e.message,
@@ -668,8 +713,8 @@ async function checkModUpdates(mods, detailed = false) {
 }
 
 // Detailed mod update check with rich metadata
-async function checkModUpdatesDetailed(mods) {
-  return await checkModUpdates(mods, true);
+async function checkModUpdatesDetailed(mods, options = {}) {
+  return await checkModUpdates(mods, true, options);
 }
 
 module.exports = {

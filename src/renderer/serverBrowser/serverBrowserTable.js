@@ -51,10 +51,15 @@ export function renderServers() {
     });
   } else {
     const favoritesSet = state.favoritesSet;
+    const hasFavorites = favoritesSet && favoritesSet.size > 0;
     filtered.sort((a, b) => {
-      const isFavA = favoritesSet.has(favoriteKey(a.ip, a.port)) ? 1 : 0;
-      const isFavB = favoritesSet.has(favoriteKey(b.ip, b.port)) ? 1 : 0;
-      if (isFavA !== isFavB) return isFavB - isFavA;
+      if (hasFavorites) {
+        const keyA = a._favKey || (a._favKey = favoriteKey(a.ip, a.port));
+        const keyB = b._favKey || (b._favKey = favoriteKey(b.ip, b.port));
+        const isFavA = favoritesSet.has(keyA) ? 1 : 0;
+        const isFavB = favoritesSet.has(keyB) ? 1 : 0;
+        if (isFavA !== isFavB) return isFavB - isFavA;
+      }
 
       let cmp = 0;
       switch (state.sort.column) {
@@ -282,6 +287,9 @@ export function cancelPendingConnection() {
 
 export async function connectToServer(ip, port, options = {}) {
   if (!isValidIpOrHost(ip) || !isValidPort(port)) {
+    if (options.automaticConnectionId) {
+      finishConnection(options.automaticConnectionId);
+    }
     showToast("Invalid server address or port", "#ef233c", "alert");
     return;
   }
@@ -394,49 +402,88 @@ export async function connectToServer(ip, port, options = {}) {
     statusText.innerText = "Waiting for you to subscribe via Workshop...";
 
     const renderModalList = (currentMissingMods) => {
-      list.replaceChildren();
-      const missingIds = new Set(currentMissingMods.map((m) => m.id));
+      const missingIds = new Set(currentMissingMods.map((m) => String(m.id)));
+      const existingById = new Map();
+      for (const node of Array.from(list.children)) {
+        if (node.dataset && node.dataset.modId) {
+          existingById.set(node.dataset.modId, node);
+        }
+      }
+
+      const orderedNodes = [];
       requiredMods.forEach((mod) => {
-        const isMissing = missingIds.has(mod.id);
-        const li = document.createElement("li");
-        li.className = `mod-item ${isMissing ? "missing" : "installed"}`;
+        const modIdStr = String(mod.id ?? "");
+        const isMissing = missingIds.has(modIdStr);
+        let li = existingById.get(modIdStr);
 
-        const modInfoDiv = document.createElement("div");
-        modInfoDiv.innerHTML = `<span style="font-weight:700;">${escapeHtml(mod.name)}</span> <span style="color:var(--text-dim);font-size:0.75rem;">(ID: ${escapeHtml(mod.id)})</span>`;
-        li.appendChild(modInfoDiv);
+        if (!li) {
+          li = document.createElement("li");
+          li.dataset.modId = modIdStr;
 
-        const actionsDiv = document.createElement("div");
-        actionsDiv.className = "mod-item-actions";
+          const modInfoDiv = document.createElement("div");
+          modInfoDiv.innerHTML = `<span style="font-weight:700;">${escapeHtml(String(mod.name || ""))}</span> <span style="color:var(--text-dim);font-size:0.75rem;">(ID: ${escapeHtml(modIdStr)})</span>`;
+          li.appendChild(modInfoDiv);
 
-        const statusLabel = document.createElement("span");
-        statusLabel.className = `mod-status-label ${isMissing ? "missing" : "installed"}`;
-        statusLabel.textContent = isMissing ? "[Not Subscribed]" : "[Ready]";
-        actionsDiv.appendChild(statusLabel);
+          const actionsDiv = document.createElement("div");
+          actionsDiv.className = "mod-item-actions";
 
-        if (isMissing) {
+          const statusLabel = document.createElement("span");
+          actionsDiv.appendChild(statusLabel);
+
           const subBtn = document.createElement("button");
+          subBtn.type = "button";
           subBtn.textContent = "Subscribe";
           subBtn.addEventListener("click", () => {
+            subBtn.style.display = "none";
             triggerSteamworksSync(mod.id, mod.name, statusLabel);
           });
           actionsDiv.appendChild(subBtn);
 
-          window.api.steamworks
-             .downloadInfo(mod.id)
-             .then((info) => {
-               if (info && info.total > 0) {
-                 const pct = Math.floor(info.progress * 100);
-                 statusLabel.textContent = `[${pct}% Syncing...]`;
-                 statusLabel.style.color = "var(--accent)";
-                 subBtn.style.display = "none";
-               }
-             })
-             .catch(() => {});
+          li.appendChild(actionsDiv);
+          li._statusLabel = statusLabel;
+          li._subBtn = subBtn;
         }
 
-        li.appendChild(actionsDiv);
-        list.appendChild(li);
+        const statusLabel = li._statusLabel;
+        const subBtn = li._subBtn;
+        li.className = `mod-item ${isMissing ? "missing" : "installed"}`;
+
+        const activeDownload = state.activeDownloads?.get(mod.id) || state.activeDownloads?.get(modIdStr);
+        if (!isMissing) {
+          statusLabel.className = "mod-status-label installed";
+          statusLabel.textContent = "[Ready]";
+          statusLabel.style.color = "";
+          subBtn.style.display = "none";
+        } else if (activeDownload) {
+          activeDownload.statusLabel = statusLabel;
+          statusLabel.className = "mod-status-label missing";
+          statusLabel.textContent = activeDownload.lastStatusText || "[Syncing...]";
+          statusLabel.style.color = "var(--accent)";
+          subBtn.style.display = "none";
+        } else {
+          statusLabel.className = "mod-status-label missing";
+          statusLabel.textContent = "[Not Subscribed]";
+          statusLabel.style.color = "";
+          subBtn.style.display = "";
+
+          window.api.steamworks
+            .downloadInfo(mod.id)
+            .then((info) => {
+              if (checkGeneration !== state.currentModCheckGeneration || !li.isConnected) return;
+              if (info && info.total > 0) {
+                const pct = Math.floor(info.progress * 100);
+                statusLabel.textContent = `[${pct}% Syncing...]`;
+                statusLabel.style.color = "var(--accent)";
+                subBtn.style.display = "none";
+              }
+            })
+            .catch(() => {});
+        }
+
+        orderedNodes.push(li);
       });
+
+      list.replaceChildren(...orderedNodes);
     };
 
     renderModalList(missingMods);

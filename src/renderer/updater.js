@@ -73,25 +73,30 @@ export function initUpdater() {
       });
   });
 
-  window.api.updater.onProgress((progress) => {
+  const unsubs = [];
+  const trackUnsub = (fn) => {
+    if (typeof fn === "function") unsubs.push(fn);
+  };
+
+  trackUnsub(window.api.updater.onProgress((progress) => {
     const pct = Math.round(progress.percent);
     elements.progressBar.style.width = pct + "%";
     elements.progressText.textContent = `Downloading... ${pct}% (${(progress.bytesPerSecond / 1024 / 1024).toFixed(1)} MB/s)`;
-  });
+  }));
 
-  window.api.updater.onDownloaded((info) => {
+  trackUnsub(window.api.updater.onDownloaded((info) => {
     downloadedVersion = info?.version || offeredVersion;
     downloadInProgress = false;
     elements.progressText.textContent = "Download complete.";
     syncUpdateAction();
-  });
+  }));
 
-  window.api.updater.onError((err) => {
+  trackUnsub(window.api.updater.onError((err) => {
     console.error("Update error:", err.message);
     downloadInProgress = false;
     syncUpdateAction();
     showToast("Update download failed. Please try again.", "#ff5a5f", "alert");
-  });
+  }));
 
   const showSystemPackage = (info) => {
     elements.currentVersion.textContent = "v" + (info.currentVersion || "");
@@ -105,12 +110,24 @@ export function initUpdater() {
     elements.modal.style.display = "flex";
   };
 
+  const formatReleaseNotes = (notes) => {
+    if (Array.isArray(notes)) {
+      return notes
+        .filter((n) => n !== null && n !== undefined)
+        .map((n) => (typeof n === "string" ? n : String(n.note || "")))
+        .filter(Boolean)
+        .join("\n");
+    }
+    return typeof notes === "string" ? notes : "";
+  };
+
   const showUpdateAvailable = (info) => {
     elements.currentVersion.textContent = "v" + (info.currentVersion || "");
     elements.latestVersion.textContent = "v" + info.version;
 
     // Strip HTML tags since release notes from electron-updater come as HTML
-    const cleanNotes = (info.releaseNotes || "No release notes provided.")
+    const rawNotes = formatReleaseNotes(info.releaseNotes) || "No release notes provided.";
+    const cleanNotes = rawNotes
       .replace(/<br\s*\/?>/gi, "\n") // Convert breaks to newlines
       .replace(/<\/p>/gi, "\n\n") // Add spacing for paragraphs
       .replace(/<li>/gi, "• ") // Add bullet points for lists
@@ -127,19 +144,30 @@ export function initUpdater() {
     elements.modal.style.animation = "fadeIn 0.3s cubic-bezier(0.4, 0, 0.2, 1)";
   };
 
-  window.api.updater.onAvailable(async (info) => {
-    const current = await window.api.app.getVersion();
+  trackUnsub(window.api.updater.onAvailable(async (info) => {
+    let current = "";
+    try {
+      current = await window.api.app.getVersion();
+    } catch (err) {
+      console.error("Failed to fetch app version for update badge:", err);
+    }
     latestResult = {
       kind: "available",
       currentVersion: current,
       updateInfo: info,
     };
+    // Background availability notifications stay silent (Rule 11): pulse titlebar icon only.
     if (elements.checkForUpdatesBtn) {
       elements.checkForUpdatesBtn.classList.add("update-btn-pulsate");
       elements.checkForUpdatesBtn.title = "Update Available! Click to view.";
     }
-    showUpdateAvailable({ ...info, currentVersion: current });
-  });
+  }));
+
+  window.addEventListener("beforeunload", () => {
+    while (unsubs.length > 0) {
+      try { unsubs.pop()(); } catch {}
+    }
+  }, { once: true });
 
   const checkAndShow = async () => {
     try {

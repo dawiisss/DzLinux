@@ -5,7 +5,10 @@ const { spawnWithLaunchLock } = require("./processExit");
 async function launchViaSteam(ip, port, modString, extraParams, { handleGameExit, inspectGameLogs, assertCurrent }) {
   const steamArgs = ["-applaunch", "221100", "-noLauncher"];
   if (ip) {
-    const portStr = port !== undefined && port !== null ? String(port) : "2302";
+    const portStr =
+      port !== undefined && port !== null && port !== ""
+        ? String(Number(port))
+        : "2302";
     steamArgs.push(
       `-connect=${sanitizeArg(ip)}`,
       `-port=${sanitizeArg(portStr)}`

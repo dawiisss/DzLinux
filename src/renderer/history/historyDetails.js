@@ -148,7 +148,7 @@ export function createHistoryDetails(serverId) {
       element.setAttribute("aria-busy", "false");
       const retry = el("button", "btn btn-outline btn-sm", "Retry");
       retry.type = "button";
-      retry.addEventListener("click", load);
+      retry.addEventListener("click", () => { void load(); });
       element.replaceChildren(el("p", "history-help", "Could not load recorded activity."), retry);
       console.error("History details failed:", error);
     }

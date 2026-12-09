@@ -107,21 +107,26 @@ async function analyzeLog(log) {
 
     const readSize = Math.min(MAX_BYTES, stat.size - startPos);
     const buffer = Buffer.alloc(readSize);
-    await handle.read(buffer, 0, buffer.length, startPos);
+    const { bytesRead = readSize } = await handle.read(buffer, 0, buffer.length, startPos);
 
     // Also read first 1KB to get start time if file is large
     const startBuffer = Buffer.alloc(Math.min(stat.size, 1024));
-    await handle.read(startBuffer, 0, startBuffer.length, 0);
+    const { bytesRead: startBytesRead = startBuffer.length } = await handle.read(
+      startBuffer,
+      0,
+      startBuffer.length,
+      0,
+    );
 
     if (handle) {
-      await handle.close();
+      await handle.close().catch(() => {});
       handle = null;
     }
 
     // Calculate playtime if possible
     const timeRegex = /^(\d{2}:\d{2}:\d{2})/;
     let startTimeStr = null;
-    const startLines = startBuffer.toString("utf8").split("\n");
+    const startLines = startBuffer.subarray(0, startBytesRead).toString("utf8").split("\n");
     for (const l of startLines) {
       const m = l.trim().match(timeRegex);
       if (m) {
@@ -130,7 +135,7 @@ async function analyzeLog(log) {
       }
     }
 
-    const content = buffer.toString("utf8").split("\n");
+    const content = buffer.subarray(0, bytesRead).toString("utf8").split("\n");
 
     let endTimeStr = null;
     for (let i = content.length - 1; i >= 0; i--) {
@@ -230,7 +235,7 @@ async function analyzeLog(log) {
           "Increase -maxMem in Settings > Launch Presets. Remove recently added mods that may contain buggy script loops.",
       },
       {
-        pattern: /proton.*crash|wine.*crash|wine.*fatal/i,
+        pattern: /proton[^\n]{0,200}crash|wine[^\n]{0,200}(?:crash|fatal)/i,
         status: "CRASH",
         description:
           "Proton/Wine Crash: The compatibility layer encountered a fatal error.",
@@ -239,7 +244,7 @@ async function analyzeLog(log) {
       },
       {
         pattern:
-          /d3d.*device.*(?:removed|lost|loss)|d3d.*reset|direct3d.*device.*(?:removed|lost|loss)|direct3d.*reset/i,
+          /(?:d3d|direct3d)[^\n]{0,200}(?:device[^\n]{0,100}(?:removed|lost|loss)|reset)/i,
         status: "CRASH",
         description:
           "Direct3D Device Removed: Your GPU driver crashed or timed out.",
@@ -247,7 +252,7 @@ async function analyzeLog(log) {
           'Enable DXVK Async in Settings > Performance. Reduce graphics settings. Update GPU drivers. If using NVIDIA, try "nvidia_drm.modeset=1" kernel parameter.',
       },
       {
-        pattern: /vk.*error|vulkan.*fail|vulkan.*device.*lost/i,
+        pattern: /vk[^\n]{0,100}error|vulkan[^\n]{0,100}(?:fail|device[^\n]{0,60}lost)/i,
         status: "CRASH",
         description:
           "Vulkan Error: A Vulkan API call failed. Could indicate driver issues or incompatible Proton version.",
@@ -308,7 +313,7 @@ async function analyzeLog(log) {
     result.snippet = "Failed to read log file.";
   } finally {
     if (handle) {
-      await handle.close();
+      await handle.close().catch(() => {});
     }
   }
 

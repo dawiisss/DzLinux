@@ -338,10 +338,21 @@ export async function initSettings() {
           trustScoreCheckbox.checked = val !== false;
         }
         break;
-      case "protonPath":
-        protonSelect.value = val || "default";
+      case "protonPath": {
+        const targetProton = val || "default";
+        if (
+          targetProton !== "default" &&
+          !Array.from(protonSelect.options).some((opt) => opt.value === targetProton)
+        ) {
+          const opt = document.createElement("option");
+          opt.value = targetProton;
+          opt.textContent = `Configured Proton (${targetProton})`;
+          protonSelect.appendChild(opt);
+        }
+        protonSelect.value = targetProton;
         updateLaunchControls();
         break;
+      }
       case "mangoHudEnabled":
         document.getElementById("flagMangoHud").checked = val === true;
         break;
@@ -464,10 +475,10 @@ export async function initSettings() {
         if (!writeOk) {
           const settled = saveWaiters.filter((w) => w.targetRevision <= job.revision);
           saveWaiters = saveWaiters.filter((w) => w.targetRevision > job.revision);
+          if (settled.length > 0) {
+            showToast("Error committing settings", "#ff5a5f", "x");
+          }
           for (const w of settled) {
-            if (!w.silent) {
-              showToast("Error committing settings", "#ff5a5f", "x");
-            }
             w.resolve(false);
           }
           continue;
@@ -728,13 +739,25 @@ export async function initSettings() {
       return;
     }
 
+    const RESERVED_LOADOUT_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+    if (RESERVED_LOADOUT_NAMES.has(name)) {
+      showToast("Invalid loadout name", "#ff5a5f", "alert");
+      return;
+    }
+
     const selectedMods = Array.from(
       document.querySelectorAll(".mod-select-checkbox:checked"),
     ).map((cb) => cb.dataset.modId);
+    const previousLoadouts = { ...state.modLoadouts };
     state.modLoadouts[name] = selectedMods;
 
     state.settings.modLoadouts = state.modLoadouts;
-    await saveSettingsSilently(true);
+    const saved = await saveSettingsSilently(true);
+    if (!saved) {
+      state.modLoadouts = previousLoadouts;
+      state.settings.modLoadouts = previousLoadouts;
+      return;
+    }
     updateLoadoutDropdown();
     loadoutSelect.value = name;
     deleteLoadoutBtn.style.display = "inline-block";
@@ -744,10 +767,16 @@ export async function initSettings() {
 
   deleteLoadoutBtn.addEventListener("click", async () => {
     const name = loadoutSelect.value;
-    if (name && state.modLoadouts[name]) {
+    if (name && Object.hasOwn(state.modLoadouts, name)) {
+      const previousLoadouts = { ...state.modLoadouts };
       delete state.modLoadouts[name];
       state.settings.modLoadouts = state.modLoadouts;
-      await saveSettingsSilently(true);
+      const saved = await saveSettingsSilently(true);
+      if (!saved) {
+        state.modLoadouts = previousLoadouts;
+        state.settings.modLoadouts = previousLoadouts;
+        return;
+      }
       updateLoadoutDropdown();
       loadoutNameInput.value = "";
       deleteLoadoutBtn.style.display = "none";

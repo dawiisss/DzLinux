@@ -1,11 +1,13 @@
 // Shared path-traversal guard for IPC handlers that touch the filesystem.
-// Paths are only allowed under Steam install locations, system dirs, the user
-// home, or the configured mod directory.
+// Paths are only allowed under Steam install/library locations, system dirs,
+// or a validated configured mod directory.
 
 const { app } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
 const settingsManager = require("../settings");
+const steamPaths = require("../steamPaths");
+const { isSafeModDirectory } = require("../validation");
 
 let allowedPathPrefixes = null;
 function getAllowedPathPrefixes() {
@@ -17,7 +19,6 @@ function getAllowedPathPrefixes() {
       "/usr",
       "/opt",
       "/snap",
-      app.getPath("home"),
     ];
   }
   return allowedPathPrefixes;
@@ -30,11 +31,23 @@ async function resolveAllowedPath(filePath) {
 
   const rawPrefixes = [...getAllowedPathPrefixes()];
   try {
+    const steamLibraries = await steamPaths.getSteamLibraryPathsAsync();
+    if (Array.isArray(steamLibraries)) {
+      for (const lib of steamLibraries) {
+        if (typeof lib === "string" && lib.trim().length > 0) {
+          rawPrefixes.push(lib);
+        }
+      }
+    }
+  } catch {
+    // Fallback if Steam library discovery fails
+  }
+  try {
     const currentSettings = await settingsManager.loadSettingsAsync();
     if (
       currentSettings &&
       typeof currentSettings.modDirectory === "string" &&
-      currentSettings.modDirectory.trim().length > 0
+      isSafeModDirectory(currentSettings.modDirectory)
     ) {
       rawPrefixes.push(currentSettings.modDirectory);
     }

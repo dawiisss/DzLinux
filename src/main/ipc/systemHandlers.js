@@ -4,7 +4,7 @@
 const { ipcMain, shell, BrowserWindow } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs");
-const { autoUpdater, checkForUpdates, isSystemInstall, canUpdateAppImage } = require("../updater");
+const { autoUpdater, checkForUpdates, ensureAppImageUpdateChecked, isSystemInstall, canUpdateAppImage } = require("../updater");
 const logParser = require("../logParser");
 const systemCheck = require("../systemCheck");
 const { getLogFilePath } = require("../logger");
@@ -36,6 +36,9 @@ function registerSystemHandlers() {
   });
   ipcMain.handle("download-update", async () => {
     if (!(await canUpdateAppImage())) throw new Error("Update this installation from the release page.");
+    if (typeof ensureAppImageUpdateChecked === "function") {
+      await ensureAppImageUpdateChecked();
+    }
     return autoUpdater
       .downloadUpdate()
       .then(() => true)
@@ -50,10 +53,21 @@ function registerSystemHandlers() {
   });
 
   ipcMain.handle("open-external", (_event, url) => {
-    if (
-      typeof url !== "string" ||
-      (!url.startsWith("https://") && !url.startsWith("http://"))
-    ) {
+    if (typeof url !== "string" || /\s/.test(url)) {
+      return Promise.reject(new Error("Invalid URL scheme"));
+    }
+    for (let i = 0; i < url.length; i++) {
+      if (url.charCodeAt(i) < 0x20 || url.charCodeAt(i) === 0x7f) {
+        return Promise.reject(new Error("Invalid URL scheme"));
+      }
+    }
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      return Promise.reject(new Error("Invalid URL scheme"));
+    }
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
       return Promise.reject(new Error("Invalid URL scheme"));
     }
     return shell.openExternal(url);
@@ -78,9 +92,22 @@ function registerSystemHandlers() {
     }
   });
 
+  const RENDERER_LOG_WINDOW_MS = 1000;
+  const RENDERER_LOG_MAX_PER_WINDOW = 50;
+  let rendererLogWindowStart = 0;
+  let rendererLogCount = 0;
+
   ipcMain.on("renderer-log", (_event, msg) => {
     if (!isBoundedString(msg)) return;
-    console.log(`[RENDERER] ${msg}`);
+    const now = Date.now();
+    if (now - rendererLogWindowStart >= RENDERER_LOG_WINDOW_MS) {
+      rendererLogWindowStart = now;
+      rendererLogCount = 0;
+    }
+    if (rendererLogCount >= RENDERER_LOG_MAX_PER_WINDOW) return;
+    rendererLogCount += 1;
+    const sanitizedMsg = msg.replace(/[\r\n]+/g, " ");
+    console.log(`[RENDERER] ${sanitizedMsg}`);
   });
 
   ipcMain.handle("open-log-file", () => {
@@ -88,21 +115,30 @@ function registerSystemHandlers() {
     shell.showItemInFolder(logPath);
   });
 
-  ipcMain.on("window-min", () => {
-    const win = BrowserWindow.getFocusedWindow();
+  ipcMain.on("window-min", (event) => {
+    const win =
+      (event && event.sender && typeof BrowserWindow.fromWebContents === "function"
+        ? BrowserWindow.fromWebContents(event.sender)
+        : null) || BrowserWindow.getFocusedWindow();
     if (win) win.minimize();
   });
 
-  ipcMain.on("window-max", () => {
-    const win = BrowserWindow.getFocusedWindow();
+  ipcMain.on("window-max", (event) => {
+    const win =
+      (event && event.sender && typeof BrowserWindow.fromWebContents === "function"
+        ? BrowserWindow.fromWebContents(event.sender)
+        : null) || BrowserWindow.getFocusedWindow();
     if (win) {
       if (win.isMaximized()) win.unmaximize();
       else win.maximize();
     }
   });
 
-  ipcMain.on("window-close", () => {
-    const win = BrowserWindow.getFocusedWindow();
+  ipcMain.on("window-close", (event) => {
+    const win =
+      (event && event.sender && typeof BrowserWindow.fromWebContents === "function"
+        ? BrowserWindow.fromWebContents(event.sender)
+        : null) || BrowserWindow.getFocusedWindow();
     if (win) win.close();
   });
 }

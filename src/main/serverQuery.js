@@ -137,8 +137,11 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
   infoOnly = false, discover = false, requireMods = false,
 } = {}) {
   if (signal?.aborted) return null;
-  const settings = await require("./settings").loadSettingsAsync();
-  const concurrency = settings.queryConcurrency;
+  const settingsMod = require("./settings");
+  const concurrency =
+    typeof settingsMod.getCachedQueryConcurrency === "function"
+      ? settingsMod.getCachedQueryConcurrency()
+      : (await settingsMod.loadSettingsAsync()).queryConcurrency;
   queryLimiter.setLimit(Number.isInteger(concurrency)
     ? Math.min(500, Math.max(10, concurrency)) : 150);
   await ensureQueryPortCacheLoaded();
@@ -205,11 +208,15 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
 
       let mods = null;
       if (Array.isArray(raw.dayzMods)) {
+        const { isValidModId } = require("./validation");
         mods = raw.dayzMods
-          .filter((m) => m.workshopId)
+          .filter((m) => m && isValidModId(m.workshopId))
+          .slice(0, 500)
           .map((m) => ({
             id: String(m.workshopId),
-            name: m.title || `Mod ${m.workshopId}`,
+            name: typeof m.title === "string" && m.title.trim()
+              ? m.title.slice(0, 200)
+              : `Mod ${m.workshopId}`,
           }));
       } else if (raw.dayzMods && typeof raw.dayzMods === "object" &&
                  Object.keys(raw.dayzMods).length === 0) {
@@ -230,7 +237,8 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
 
       const thirdPerson = !tagValues.includes("no3rd");
       const modded = tagValues.includes("mod") || Boolean(mods?.length);
-      const map = state.map || raw.rules?.island || "";
+      const rawMap = state.map || raw.rules?.island;
+      const map = typeof rawMap === "string" ? rawMap.slice(0, 100) : "";
 
       // Cache the working query port if it differs from what's already stored.
       // Uses atomic read-merge-write to survive concurrent saves from parallel queries.
@@ -245,7 +253,7 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
         reportedPlayers,
         reportedCapacity,
         queryPort: qp,
-        name: state.name,
+        name: typeof state.name === "string" ? state.name.slice(0, 200) : state.name,
         status: "online",
         mods,
         time,
@@ -253,8 +261,6 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
         thirdPerson,
         modded,
         password: state.password || false,
-        rawRules: raw.rules || null,
-        rawTags: raw.tags || null,
       };
     } catch {
       if (signal?.aborted) return null;

@@ -1,4 +1,4 @@
-import { favoriteKey } from "./favoriteIdentity.js";
+import { favoriteKey, formatAddress } from "./favoriteIdentity.js";
 import { state, addFavorite, removeFavorite, setHistoryRecords } from "./state.js";
 import { showToast, showConfirmModal, copyToClipboard } from "./feedback.js";
 import { connectToServer, cancelPendingConnection } from "./serverBrowser/serverBrowserTable.js";
@@ -90,7 +90,7 @@ export async function loadAndRenderHistory({ silent = false, refreshDetails = fa
 export function renderHistoryTable() {
   const tbody = document.getElementById("historyListBody");
   if (!tbody) return;
-  closePopover(true);
+  closePopover(false);
   const focused = document.activeElement;
   const focusedInDetails = details?.element.contains(focused);
   const focusedAction = focused?.dataset?.historyAction;
@@ -151,7 +151,7 @@ export function renderHistoryTable() {
       favorite.setAttribute("aria-label", "Favorite server");
       name.appendChild(favorite);
     }
-    text.append(name, el("div", "history-server-meta", mapName(record.map) + " · " + record.ip + ":" + record.port));
+    text.append(name, el("div", "history-server-meta", mapName(record.map) + " · " + formatAddress(record.ip, record.port)));
     identity.append(disclosure, text);
     server.appendChild(identity);
     const last = el("td", "history-last-used");
@@ -271,7 +271,7 @@ function openActions(trigger, record) {
       renderHistoryTable();
       document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
     });
-    addAction("Copy address", () => copyToClipboard(record.ip + ":" + record.port));
+    addAction("Copy address", () => copyToClipboard(formatAddress(record.ip, record.port)));
     addAction("Remove from history", async () => {
       if (!await showConfirmModal("Remove all retained history for " + (record.name || recordId(record)) + "?")) return;
       ++loadGeneration;

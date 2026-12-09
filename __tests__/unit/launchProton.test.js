@@ -30,7 +30,7 @@ describe("launchProton", () => {
   );
 
   const settings = {
-    protonPath: "/protons/GE-Proton/proton",
+    protonPath: path.join(compatToolsDir, "GE-Proton", "proton"),
     modDirectory: "/home/u/.steam/steam/steamapps/workshop/content/221100",
     launchParams: "",
     enableGameMode: false,
@@ -63,9 +63,11 @@ describe("launchProton", () => {
     };
   }
 
-  // fs.access impl where only the Proton exe and DayZ exe exist
+  // fs.access impl where the scanned Proton exe and DayZ exe exist
   function launchPathsExist(p) {
-    if (p === settings.protonPath || p === dayzExe) return Promise.resolve();
+    if (p === compatToolsDir || p === settings.protonPath || p === dayzExe) {
+      return Promise.resolve();
+    }
     return Promise.reject(new Error("ENOENT"));
   }
 
@@ -73,8 +75,16 @@ describe("launchProton", () => {
     jest.resetModules();
 
     mockAccess = jest.fn().mockRejectedValue(new Error("ENOENT"));
-    mockStat = jest.fn().mockResolvedValue({ isDirectory: () => true });
-    mockReaddir = jest.fn();
+    mockStat = jest.fn().mockImplementation((p) =>
+      Promise.resolve({
+        isDirectory: () => p !== settings.protonPath,
+        isFile: () => p === settings.protonPath,
+      }),
+    );
+    mockReaddir = jest.fn().mockImplementation((dir) => {
+      if (dir === compatToolsDir) return Promise.resolve(["GE-Proton"]);
+      return Promise.resolve([]);
+    });
     mockWriteFile = jest.fn().mockResolvedValue();
     mockSpawn = jest.fn().mockImplementation(() => makeChild());
     mockLockAndDelay = jest.fn().mockResolvedValue();
@@ -276,13 +286,42 @@ describe("launchProton", () => {
 
     test("throws when DayZ_x64.exe cannot be found", async () => {
       mockAccess.mockImplementation((p) => {
-        if (p === settings.protonPath) return Promise.resolve();
+        if (p === compatToolsDir || p === settings.protonPath) return Promise.resolve();
         return Promise.reject(new Error("ENOENT"));
       });
 
       await expect(
         launchProton.launchViaProton([], settings, jest.fn()),
       ).rejects.toThrow("Cannot find DayZ_x64.exe");
+    });
+
+    test("rejects unrecognized arbitrary executable as protonPath", async () => {
+      mockAccess.mockResolvedValue();
+      mockStat.mockResolvedValue({ isDirectory: () => false, isFile: () => true });
+
+      await expect(
+        launchProton.launchViaProton([], { ...settings, protonPath: "/bin/sh" }, jest.fn()),
+      ).rejects.toThrow("not a recognized Proton installation");
+    });
+
+    test("rejects disallowed wrapper commands and dangerous environment variables in launchParams", async () => {
+      mockAccess.mockImplementation(launchPathsExist);
+
+      await expect(
+        launchProton.launchViaProton(
+          [],
+          { ...settings, launchParams: "bash -c evil %command%" },
+          jest.fn(),
+        ),
+      ).rejects.toThrow("Disallowed launch wrapper command");
+
+      await expect(
+        launchProton.launchViaProton(
+          [],
+          { ...settings, launchParams: "LD_PRELOAD=/tmp/evil.so %command%" },
+          jest.fn(),
+        ),
+      ).rejects.toThrow("Disallowed launch environment variable");
     });
 
     test("launches directly with Proton and prepares env, dxvk and appid file", async () => {
@@ -359,13 +398,13 @@ describe("launchProton", () => {
       mockAccess.mockImplementation(launchPathsExist);
       const expandedSettings = {
         ...settings,
-        launchParams: "env --exec=%command%",
+        launchParams: "gamescope --exec=%command%",
       };
 
       await launchProton.launchViaProton([], expandedSettings, jest.fn());
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("env");
+      expect(cmd).toBe("gamescope");
       // Embedded expansion quotes each substituted arg; quotes inside the
       // token are kept as-is, standalone quoted args are unwrapped.
       expect(args[0]).toBe(`--exec="${settings.protonPath}"`);
@@ -495,7 +534,9 @@ describe("launchProton", () => {
       const secondaryDayz = path.join(secondarySteamapps, "common", "DayZ", "DayZ_x64.exe");
 
       mockAccess.mockImplementation((p) => {
-        if (p === settings.protonPath || p === secondaryDayz) return Promise.resolve();
+        if (p === compatToolsDir || p === settings.protonPath || p === secondaryDayz) {
+          return Promise.resolve();
+        }
         return Promise.reject(new Error("ENOENT"));
       });
 

@@ -71,6 +71,7 @@ describe("ipcHandlers", () => {
         quitAndInstall: jest.fn(),
       },
       checkForUpdates: jest.fn().mockResolvedValue({ kind: "none" }),
+      ensureAppImageUpdateChecked: jest.fn().mockResolvedValue(),
       isSystemInstall: jest.fn(() => false),
       canUpdateAppImage: jest.fn().mockResolvedValue(true),
     };
@@ -155,6 +156,9 @@ describe("ipcHandlers", () => {
     jest.doMock("../../src/main/favoritesQueries", () => mockFavoriteQueries);
     jest.doMock("../../src/main/watchlistMonitor", () => ({ monitor: mockWatchlist }));
     jest.doMock("../../src/main/systemCheck", () => mockSystemCheck);
+    jest.doMock("../../src/main/steamPaths", () => ({
+      getSteamLibraryPathsAsync: jest.fn().mockResolvedValue([]),
+    }));
     jest.doMock("../../src/main/logger", () => ({
       getLogFilePath: jest.fn(() => "/var/log/dzlinux.log"),
     }));
@@ -537,9 +541,11 @@ describe("ipcHandlers", () => {
         { id: "x" },
         null,
       ]);
-      expect(mockModManager.checkModUpdates).toHaveBeenCalledWith([
-        { id: "123" },
-      ]);
+      expect(mockModManager.checkModUpdates).toHaveBeenCalledWith(
+        [{ id: "123" }],
+        false,
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
     });
 
     test("check-mod-updates-detailed filters invalid entries", async () => {
@@ -547,9 +553,10 @@ describe("ipcHandlers", () => {
         { id: "123" },
         {},
       ]);
-      expect(mockModManager.checkModUpdatesDetailed).toHaveBeenCalledWith([
-        { id: "123" },
-      ]);
+      expect(mockModManager.checkModUpdatesDetailed).toHaveBeenCalledWith(
+        [{ id: "123" }],
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      );
     });
 
     test("delete-mod and open-mod-folder delegate", async () => {
@@ -716,12 +723,18 @@ describe("ipcHandlers", () => {
     });
 
 
-    test("check-path-exists allows paths under the home directory", async () => {
-      const result = await handlers.get("check-path-exists")(
+    test("check-path-exists allows paths under Steam directories and rejects bare home", async () => {
+      const allowed = await handlers.get("check-path-exists")(
         event,
-        "/home/test/docs/file.txt",
+        "/home/test/.steam/steam/steamapps",
       );
-      expect(result).toBe(true);
+      expect(allowed).toBe(true);
+
+      const denied = await handlers.get("check-path-exists")(
+        event,
+        "/home/test/.ssh/id_rsa",
+      );
+      expect(denied).toBe(false);
     });
 
     test("check-path-exists rejects paths outside allowed prefixes", async () => {
@@ -761,10 +774,10 @@ describe("ipcHandlers", () => {
         bfree: 750,
       });
 
-      mockRealpath.mockResolvedValueOnce("/home/test/real");
-      const result = await handlers.get("get-disk-space")(event, "/home/test/link");
+      mockRealpath.mockResolvedValueOnce("/home/test/.steam/real");
+      const result = await handlers.get("get-disk-space")(event, "/home/test/.steam/link");
 
-      expect(mockFsStatfs).toHaveBeenCalledWith("/home/test/real");
+      expect(mockFsStatfs).toHaveBeenCalledWith("/home/test/.steam/real");
       expect(result).toEqual({ total: 1024000, used: 256000, free: 768000 });
     });
 

@@ -6,11 +6,6 @@ export default [
     ignores: [
       "node_modules/",
       "dist/",
-      "build/",
-      "filteredJsons/",
-      "scripts/filteredJsons/",
-      "server-portal/node_modules/",
-      "_experiments/",
       "eslint.config.mjs",
     ],
   },

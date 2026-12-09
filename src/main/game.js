@@ -154,7 +154,10 @@ async function prepareLaunch(ip, port, mods, assertCurrent) {
   const modString = buildModString(settings, mods);
   const extraParams = buildExtraParams(settings);
 
-  const portStr = port !== undefined && port !== null ? String(port) : "2302";
+  const portStr =
+    port !== undefined && port !== null && port !== ""
+      ? String(Number(port))
+      : "2302";
   const args = ip
     ? [
         `-connect=${sanitizeArg(ip)}`,

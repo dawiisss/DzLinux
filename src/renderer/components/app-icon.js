@@ -162,20 +162,22 @@ class AppIcon extends HTMLElement {
 
   render() {
     const name = this.getAttribute("name");
-    const iconData = icons[name];
-    if (!iconData) {
+    if (!name || !Object.hasOwn(icons, name)) {
       this.replaceChildren();
       return;
     }
+    const iconData = icons[name];
 
-    const viewBox = iconData.viewBox || "0 0 24 24";
-    const fill = this.getAttribute("fill") || iconData.fill || "none";
-    const stroke = this.getAttribute("stroke") || iconData.stroke || "currentColor";
-    const strokeWidth = this.getAttribute("stroke-width") || iconData.strokeWidth || "2";
-    const strokeLinecap = iconData.strokeLinecap || "round";
-    const strokeLinejoin = iconData.strokeLinejoin || "round";
-
-    this.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" fill="${fill}" stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="${strokeLinecap}" stroke-linejoin="${strokeLinejoin}">${iconData.paths}</svg>`;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    svg.setAttribute("viewBox", iconData.viewBox || "0 0 24 24");
+    svg.setAttribute("fill", this.getAttribute("fill") || iconData.fill || "none");
+    svg.setAttribute("stroke", this.getAttribute("stroke") || iconData.stroke || "currentColor");
+    svg.setAttribute("stroke-width", this.getAttribute("stroke-width") || iconData.strokeWidth || "2");
+    svg.setAttribute("stroke-linecap", iconData.strokeLinecap || "round");
+    svg.setAttribute("stroke-linejoin", iconData.strokeLinejoin || "round");
+    svg.innerHTML = iconData.paths;
+    this.replaceChildren(svg);
   }
 }
 

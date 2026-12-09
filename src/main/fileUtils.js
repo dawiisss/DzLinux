@@ -15,6 +15,9 @@ function writeJsonAtomically(filePath, value, options = {}) {
   } catch (error) {
     return Promise.reject(error);
   }
+  if (json === undefined) {
+    return Promise.reject(new TypeError("Value is not JSON-serializable"));
+  }
   const target = path.resolve(filePath);
   const previous = writeQueues.get(target) || Promise.resolve();
   const next = previous.catch(() => {}).then(() => writeJsonFile(target, json, options));

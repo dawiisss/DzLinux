@@ -13,16 +13,28 @@ import { initCrashDiagnostic } from "./crashDiagnostic.js";
 import { initSteamProfile } from "./steamProfile.js";
 import { initUIBehavior, applyTabVisibility } from "./ui-behavior.js";
 import { initHistoryManager, loadAndRenderHistory } from "./history.js";
+import { showToast } from "./feedback.js";
 
 document.addEventListener("DOMContentLoaded", async () => {
   // Version
-  const version = await window.api.app.getVersion();
+  let version = "0.0.0";
+  try {
+    version = await window.api.app.getVersion();
+  } catch (e) {
+    console.error("Failed to fetch app version:", e);
+  }
   document.querySelectorAll(".app-version-text").forEach((el) => {
     el.textContent = `v${version}`;
   });
 
   // Settings
-  const settings = await window.api.settings.load();
+  let settings = {};
+  try {
+    settings = (await window.api.settings.load()) || {};
+  } catch (e) {
+    console.error("Failed to load settings at startup:", e);
+    showToast("Failed to load settings; using defaults", "#ff5a5f", "alert");
+  }
   state.settings = settings;
   state.pagination.size = settings.serverListPageSize || 50;
   setFiltersFromSettings(settings);
@@ -55,9 +67,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Initial data loads
   await safeInit("LocalModsCache", refreshLocalModsCache);
   await safeInit("HistoryLoad", loadAndRenderHistory);
-  try {
-    refreshServers();
-  } catch (e) {
-    console.error("Failed to run initial refreshServers:", e);
-  }
+  void Promise.resolve()
+    .then(() => refreshServers())
+    .catch((e) => {
+      console.error("Failed to run initial refreshServers:", e);
+    });
 });

@@ -24,6 +24,7 @@ describe("steamworksManager", () => {
   });
 
   afterEach(() => {
+    jest.useRealTimers();
     forkSpy.mockRestore();
   });
 

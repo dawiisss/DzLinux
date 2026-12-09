@@ -1,4 +1,5 @@
 import { createDialog, element, button } from "./dialog.js";
+import { formatAddress } from "../favoriteIdentity.js";
 
 let currentDialog = null;
 
@@ -13,7 +14,7 @@ export function openWatchEditor(server, entry = null, onSave = () => {}) {
   currentDialog?.close();
   const dialog = createDialog(entry ? "Edit watch" : "Watch server", () => { currentDialog = null; });
   currentDialog = dialog;
-  dialog.append(element("p", "watch-help", `${server.name || "Server"} · ${server.ip}:${server.port}`));
+  dialog.append(element("p", "watch-help", `${server.name || "Server"} · ${formatAddress(server.ip, server.port)}`));
   const form = element("form", "watch-editor");
   const field = (labelText, control) => {
     const label = element("label", "watch-field", labelText);

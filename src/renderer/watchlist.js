@@ -1,4 +1,5 @@
 import { showToast, showConfirmModal, copyToClipboard } from "./feedback.js";
+import { favoriteKey, formatAddress } from "./favoriteIdentity.js";
 import { connectToServer } from "./serverBrowser/serverBrowserTable.js";
 import { createWatchlistView, relativeTime } from "./watchlist/watchlistView.js";
 import { openWatchEditor } from "./watchlist/watchlistEditor.js";
@@ -51,7 +52,7 @@ async function action(type, id) {
     if (!entry) return;
     if (type === "edit") { openWatchEditor(entry, entry); return; }
     if (type === "connect") { await connectToServer(entry.ip, entry.port, { serverContext: entry }); return; }
-    if (type === "copy") { copyToClipboard(entry.ip + ":" + entry.port); return; }
+    if (type === "copy") { copyToClipboard(formatAddress(entry.ip, entry.port)); return; }
     if (type === "remove") {
       if (!await showConfirmModal("Remove the watch for " + (entry.name || entry.ip) + "?")) return;
       accept(await api().remove(id)); return;
@@ -63,7 +64,8 @@ async function action(type, id) {
 async function addWatch(server) {
   try {
     const snapshot = await api().getSnapshot(); accept(snapshot);
-    const entry = snapshot.entries.find((item) => item.ip.toLowerCase() === server.ip.toLowerCase() && Number(item.port) === Number(server.port));
+    const serverKey = favoriteKey(server.ip, server.port);
+    const entry = snapshot.entries.find((item) => favoriteKey(item.ip, item.port) === serverKey);
     const watchPriority = Math.min(1000, Math.max(0, ...snapshot.entries.map((item) => item.priority)) + 1);
     openWatchEditor({ ...server, watchPriority }, entry);
   } catch (error) { fail(error); }

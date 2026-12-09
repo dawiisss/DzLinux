@@ -84,8 +84,9 @@ export function createFavoritesView(tbody, onAction, resolveServer) {
     let ordered = entries;
     if (!context.forceOrder && (context.refreshing || interactionActive)) {
       const currentIds = [...tbody.querySelectorAll(".favorite-row")].map((row) => row.dataset.favoriteId);
+      const currentIdSet = new Set(currentIds);
       const existing = new Map(entries.map((entry) => [entry.id, entry]));
-      ordered = [...currentIds.filter((id) => existing.has(id)).map((id) => existing.get(id)), ...entries.filter((entry) => !currentIds.includes(entry.id))];
+      ordered = [...currentIds.filter((id) => existing.has(id)).map((id) => existing.get(id)), ...entries.filter((entry) => !currentIdSet.has(entry.id))];
     }
     let cursor = tbody.firstElementChild;
     for (const entry of ordered) {

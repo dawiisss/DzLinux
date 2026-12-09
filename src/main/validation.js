@@ -1,4 +1,6 @@
 const net = require("node:net");
+const path = require("node:path");
+const os = require("node:os");
 
 // NOTE: isValidIpOrHost and isValidPort are deliberately duplicated in
 // src/renderer/utils.js — the renderer cannot use node:net, so it mirrors
@@ -27,9 +29,64 @@ function isValidIpOrHost(value) {
 }
 
 function isValidPort(value) {
+  if (typeof value !== "number" && typeof value !== "string") return false;
   if (typeof value === "string" && !/^\d+$/.test(value)) return false;
   const port = Number(value);
   return Number.isInteger(port) && port > 0 && port <= 65535;
+}
+
+function canonicalHost(host) {
+  const normalized = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
+  if (!normalized || normalized.includes("%") || !isValidIpOrHost(normalized)) {
+    return normalized;
+  }
+  if (normalized.includes(":")) {
+    try {
+      return new URL(`http://[${normalized}]/`).hostname.slice(1, -1);
+    } catch {
+      return normalized;
+    }
+  }
+  return normalized;
+}
+
+const FORBIDDEN_MOD_DIR_EXACT = new Set([
+  "/",
+  "/home",
+  "/opt",
+  "/tmp",
+  "/usr",
+  "/var",
+  "/run",
+]);
+const FORBIDDEN_MOD_DIR_PREFIXES = [
+  "/etc",
+  "/proc",
+  "/sys",
+  "/dev",
+  "/boot",
+  "/root",
+  "/bin",
+  "/sbin",
+  "/lib",
+  "/lib64",
+];
+
+function isSafeModDirectory(value) {
+  if (typeof value !== "string") return false;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_TEXT_LENGTH) return false;
+  if (!path.isAbsolute(trimmed)) return false;
+  const resolved = path.resolve(trimmed);
+  if (FORBIDDEN_MOD_DIR_EXACT.has(resolved)) return false;
+  const homeDir = path.resolve(os.homedir());
+  if (resolved === homeDir) return false;
+  for (const forbidden of FORBIDDEN_MOD_DIR_PREFIXES) {
+    if (resolved === forbidden || resolved.startsWith(`${forbidden}${path.sep}`)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isValidModId(value) {
@@ -163,6 +220,8 @@ function sanitizeHistoryPayload(value) {
 module.exports = {
   isValidIpOrHost,
   isValidPort,
+  canonicalHost,
+  isSafeModDirectory,
   isValidModId,
   normalizeModId,
   normalizeMaxMem,

@@ -211,7 +211,6 @@ header {
 
 .steam-profile-name {
   font-weight: bold;
-  text-transform: uppercase;
 }
 
 #steamProfile.offline .steam-profile-name {
@@ -258,7 +257,6 @@ header {
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  text-transform: uppercase;
   color: #fff;
 }
 
@@ -433,8 +431,7 @@ main {
   padding: 12px 24px;
   cursor: pointer;
   font-size: 0.85rem;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   transition: all 0.2s ease;
   display: flex;
   align-items: center;
@@ -1104,8 +1101,7 @@ body.compact-mode .settings-info {
   font-size: 0.7rem;
   font-weight: 700;
   font-family: "Share Tech Mono", monospace;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   background: rgba(var(--accent-rgb), 0.1);
   border: 1px solid rgba(var(--accent-rgb), 0.3);
   border-radius: 4px;
@@ -1503,8 +1499,7 @@ footer {
   padding: 7px 14px;
   border-radius: 6px;
   font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 1px;
+  letter-spacing: 0.5px;
   cursor: pointer;
   transition: all 0.25s ease;
 }
@@ -1642,8 +1637,7 @@ footer {
 
 .modal-header h2 {
   font-size: 1.3rem;
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
+  letter-spacing: 1px;
   color: var(--text-main);
   border-bottom: 1px solid var(--border);
   padding-bottom: 15px;
@@ -2244,7 +2238,6 @@ body.layout-modern .sidebar-logo .logo-text {
   font-size: 1.1rem;
   font-weight: 700;
   letter-spacing: 2px;
-  text-transform: uppercase;
   color: #fff;
   opacity: 0;
   transform: translateX(-10px);
@@ -2385,7 +2378,6 @@ body.layout-modern #sidebarSteamProfile .steam-profile-name {
   transition: opacity 0.2s, transform 0.2s;
   font-family: "Share Tech Mono", monospace;
   font-weight: bold;
-  text-transform: uppercase;
   color: var(--accent);
   flex: 1; /* Push toggle to the right */
   overflow: hidden;

@@ -39,16 +39,20 @@ export function serverPassesFilters(server, excludeCountryFilter = false) {
     if (!matches && !isOther) return false;
   }
 
-  const isFav = state.favoritesSet.has(favoriteKey(server.ip, server.port));
-  if (state.flags.favoritesOnly && !isFav) return false;
-  if (state.flags.hideFavorites && isFav) return false;
+  if (state.flags.favoritesOnly || state.flags.hideFavorites) {
+    const key = server._favKey || (server._favKey = favoriteKey(server.ip, server.port));
+    const isFav = state.favoritesSet.has(key);
+    if (state.flags.favoritesOnly && !isFav) return false;
+    if (state.flags.hideFavorites && isFav) return false;
+  }
 
   if (state.flags.hideEmpty && server.players === 0) return false;
-  if (state.flags.hideFull && server.players >= server.maxPlayers) return false;
+  if (state.flags.hideFull && server.maxPlayers > 0 && server.players >= server.maxPlayers) return false;
   if (state.flags.hideLocked && server.password) return false;
 
   if (state.flags.historyOnly) {
-    const inHistory = state.historySet.has(`${server.ip}:${server.port}`);
+    const key = server._favKey || (server._favKey = favoriteKey(server.ip, server.port));
+    const inHistory = state.historySet.has(key);
     if (!inHistory) return false;
   }
 

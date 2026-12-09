@@ -1,4 +1,5 @@
 import { state } from "./state.js";
+import { showToast } from "./feedback.js";
 
 export function applyTheme(themeName) {
   document.body.className.split(" ").forEach((cls) => {
@@ -72,6 +73,7 @@ export function initTheme(settings) {
         } catch (err) {
           sidebar.classList.toggle("pinned", wasPinned);
           console.error("Failed to save sidebar preference:", err);
+          showToast("Failed to save sidebar preference", "#ff5a5f", "alert");
         } finally {
           toggleBtn.disabled = false;
         }

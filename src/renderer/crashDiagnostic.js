@@ -1,5 +1,7 @@
 import { showToast } from "./feedback.js";
 
+let removeGameCrashedUnsub = null;
+
 export function initCrashDiagnostic() {
   if (!window.api || !window.api.diagnostics) return;
 
@@ -21,10 +23,17 @@ export function initCrashDiagnostic() {
       .then(() => {
         showToast("Crash log copied to clipboard", "#ff5a5f", "clipboard");
       })
-      .catch(() => {});
+      .catch((err) => {
+        console.error("Failed to copy crash diagnostic:", err);
+        showToast("Failed to copy crash log to clipboard", "#ff5a5f", "alert");
+      });
   });
 
-  window.api.diagnostics.onGameCrashed((diagnostic) => {
+  if (removeGameCrashedUnsub) {
+    removeGameCrashedUnsub();
+    removeGameCrashedUnsub = null;
+  }
+  const unsub = window.api.diagnostics.onGameCrashed((diagnostic) => {
     if (diagnostic && diagnostic.status === "CRASH") {
       crashDesc.textContent =
         diagnostic.description || "Unknown error occurred.";
@@ -46,6 +55,16 @@ export function initCrashDiagnostic() {
       crashModal.style.display = "flex";
     }
   });
+
+  if (typeof unsub === "function") {
+    removeGameCrashedUnsub = unsub;
+    window.addEventListener("beforeunload", () => {
+      if (removeGameCrashedUnsub) {
+        removeGameCrashedUnsub();
+        removeGameCrashedUnsub = null;
+      }
+    }, { once: true });
+  }
 
   crashCloseBtn.addEventListener("click", () => {
     crashModal.style.display = "none";

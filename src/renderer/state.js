@@ -19,6 +19,7 @@ export const state = {
 
   // Server browser
   allServers: [],
+  serversByKey: new Map(),
   hostedListAvailable: true,
   serverDataRevision: 0,
   filters: {
@@ -101,14 +102,14 @@ export function setHistoryRecords(records) {
     lastJoined: record.lastJoined ?? null,
     playCount: record.playCount ?? 0,
   }));
-  state.historySet = new Set(state.history.map((record) => record.ip + ":" + record.port));
+  state.historySet = new Set(state.history.map((record) => favoriteKey(record.ip, record.port)));
   window.dispatchEvent(new CustomEvent("history-updated"));
 }
 
 export function upsertHistoryRecord(record) {
   if (!record) return;
-  const id = record.ip + ":" + record.port;
-  setHistoryRecords([record, ...state.history.filter((entry) => entry.ip + ":" + entry.port !== id)]);
+  const key = favoriteKey(record.ip, record.port);
+  setHistoryRecords([record, ...state.history.filter((entry) => favoriteKey(entry.ip, entry.port) !== key)]);
 }
 
 let favoritesQueue = Promise.resolve();

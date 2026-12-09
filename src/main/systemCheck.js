@@ -6,9 +6,11 @@ const settingsManager = require("./settings");
 const { scanProtonVersions } = require("./game/launchProton");
 const { checkGameMode } = require("./game/prepareEnv");
 
+const EXEC_TIMEOUT_MS = 5000;
+
 function execFilePromise(file, args) {
   return new Promise((resolve) => {
-    execFile(file, args, (error, stdout, stderr) => {
+    execFile(file, args, { timeout: EXEC_TIMEOUT_MS, killSignal: "SIGKILL" }, (error, stdout, stderr) => {
       resolve({ error, stdout: stdout || "", stderr: stderr || "" });
     });
   });
@@ -107,7 +109,7 @@ async function checkDiskSpaceAndPermissions() {
     const stats = await fs.promises.statfs(modDir);
     freeKb = Math.floor((stats.bavail * stats.bsize) / 1024);
   } catch {
-    const dfRes = await execFilePromise("df", ["-Pk", modDir]);
+    const dfRes = await execFilePromise("df", ["-Pk", "--", modDir]);
     if (!dfRes.error) {
       const lines = dfRes.stdout.trim().split("\n");
       if (lines.length > 1) {

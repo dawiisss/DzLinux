@@ -5,6 +5,7 @@ const steamPaths = require("./steamPaths");
 const { writeJsonAtomically } = require("./fileUtils");
 const {
   isBoundedString,
+  isSafeModDirectory,
   normalizeMaxMem,
   validateWatchlist,
   MIN_QUERY_CONCURRENCY,
@@ -91,6 +92,10 @@ const VALID_THEMES = new Set([
 ]);
 
 const FAVORITE_FIELDS = ["favorites", "favoritesSchemaVersion", "favoritesRevision", "favoriteGroups", "favoriteNames", "favoritePorts"];
+const READONLY_FIELDS = new Set([...FAVORITE_FIELDS, "history"]);
+const FORBIDDEN_OBJECT_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+const MAX_MOD_LOADOUTS = 100;
+const MAX_MODS_PER_LOADOUT = 500;
 const clone = (value) => JSON.parse(JSON.stringify(value));
 let settingsReadError = null;
 
@@ -102,11 +107,11 @@ async function loadSettingsAsync() {
     return clone(cachedSettings);
   }
 
-  if (settingsLoadPromise) return settingsLoadPromise;
+  if (settingsLoadPromise) return clone(await settingsLoadPromise);
 
   settingsLoadPromise = loadSettingsFromDisk();
   try {
-    return await settingsLoadPromise;
+    return clone(await settingsLoadPromise);
   } finally {
     settingsLoadPromise = null;
   }
@@ -188,7 +193,11 @@ function sanitizeSettings(settings) {
   if (!isBoundedString(safeSettings.playerName, 100)) safeSettings.playerName = "";
   if (!isBoundedString(safeSettings.launchParams)) safeSettings.launchParams = "";
   if (!isBoundedString(safeSettings.steamUsername, 100)) safeSettings.steamUsername = "";
-  if (!isBoundedString(safeSettings.modDirectory)) safeSettings.modDirectory = "";
+  if (!isBoundedString(safeSettings.modDirectory)) {
+    safeSettings.modDirectory = "";
+  } else if (safeSettings.modDirectory.trim() !== "" && !isSafeModDirectory(safeSettings.modDirectory)) {
+    safeSettings.modDirectory = "";
+  }
   if (!isBoundedString(safeSettings.protonPath)) safeSettings.protonPath = "default";
   if (!isBoundedString(safeSettings.mangoHudConfig, 1000)) safeSettings.mangoHudConfig = defaultSettings.mangoHudConfig;
   if (!isBoundedString(safeSettings.dxvkConfig, 10000)) safeSettings.dxvkConfig = "";
@@ -244,11 +253,19 @@ function sanitizeSettings(settings) {
     safeSettings.modLoadouts = {};
   } else {
     const sanitizedLoadouts = {};
+    let loadoutCount = 0;
     for (const [name, mods] of Object.entries(safeSettings.modLoadouts)) {
-      if (isBoundedString(name, 100) && Array.isArray(mods)) {
-        sanitizedLoadouts[name] = mods.filter(
-          (m) => typeof m === "string" && isBoundedString(m, 50),
-        );
+      if (loadoutCount >= MAX_MOD_LOADOUTS) break;
+      if (
+        !FORBIDDEN_OBJECT_KEYS.has(name) &&
+        isBoundedString(name, 100) &&
+        name.trim().length > 0 &&
+        Array.isArray(mods)
+      ) {
+        sanitizedLoadouts[name] = mods
+          .filter((m) => typeof m === "string" && isBoundedString(m, 50))
+          .slice(0, MAX_MODS_PER_LOADOUT);
+        loadoutCount += 1;
       }
     }
     safeSettings.modLoadouts = sanitizedLoadouts;
@@ -290,7 +307,7 @@ function saveSettings(settings) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return Promise.resolve(false);
   return updateSettings((current) => {
     for (const key of SETTINGS_KEYS) {
-      if (!FAVORITE_FIELDS.includes(key) && Object.hasOwn(input, key)) current[key] = input[key];
+      if (!READONLY_FIELDS.has(key) && Object.hasOwn(input, key)) current[key] = input[key];
     }
   }).then(() => true).catch((error) => { console.error("Failed to save settings", error); return false; });
 }
@@ -315,7 +332,7 @@ async function persistSettings(safeSettings) {
     // Write to disk and await
     // Owner-only: settings include the Steam username and launch commands.
     await writeJsonAtomically(settingsPath, safeSettings, { mode: SETTINGS_FILE_MODE });
-    cachedSettings = { ...safeSettings };
+    cachedSettings = clone(safeSettings);
     return true;
   } catch (e) {
     console.error("Failed to save settings", e);
@@ -331,13 +348,13 @@ async function persistSettings(safeSettings) {
  */
 function loadSettings() {
   if (cachedSettings !== null) {
-    return { ...cachedSettings };
+    return clone(cachedSettings);
   }
   const settings = { ...defaultSettings };
   try {
     if (fs.existsSync(settingsPath)) {
       const data = fs.readFileSync(settingsPath, "utf8");
-      // This path fills the cache at startup, so the async loader may never run.
+      // Tighten permissions early at startup in case async load is delayed.
       try { fs.chmodSync(settingsPath, SETTINGS_FILE_MODE); } catch { /* best effort */ }
       const parsed = JSON.parse(data);
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -357,12 +374,19 @@ function loadSettings() {
   return sanitizeSettings(settings);
 }
 
+function getCachedQueryConcurrency() {
+  return cachedSettings && Number.isInteger(cachedSettings.queryConcurrency)
+    ? cachedSettings.queryConcurrency
+    : defaultSettings.queryConcurrency;
+}
+
 module.exports = {
   loadSettings,
   loadSettingsAsync,
   saveSettings,
   updateSettings,
   reloadSettings,
+  getCachedQueryConcurrency,
   flushSettings: () => settingsSaveQueue,
   getDefaultSettings: () => ({ ...defaultSettings }),
   _clearCache: () => {

@@ -24,6 +24,7 @@ export function calculateTrustScore(server) {
   let hasAdminTools = false;
   if (server.mods && Array.isArray(server.mods)) {
     for (const mod of server.mods) {
+      if (!mod) continue;
       const modNameLower = typeof mod === "string" ? mod.toLowerCase() : (mod.name || "").toLowerCase();
       if (ADMIN_MODS.some((adminMod) => modNameLower.includes(adminMod))) {
         hasAdminTools = true;

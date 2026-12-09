@@ -1,4 +1,4 @@
-const { app, BrowserWindow, nativeImage } = require("electron");
+const { app, BrowserWindow, nativeImage, session } = require("electron");
 const path = require("node:path");
 const gotTheLock = app.requestSingleInstanceLock();
 if (!gotTheLock) {
@@ -48,11 +48,19 @@ if (!gotTheLock) {
         preload: path.join(__dirname, "preload.js"),
         nodeIntegration: false,
         contextIsolation: true,
+        sandbox: true,
+        webSecurity: true,
       },
     });
 
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (event) => {
+      event.preventDefault();
+    });
+    win.webContents.on("will-redirect", (event) => {
+      event.preventDefault();
+    });
+    win.webContents.on("will-attach-webview", (event) => {
       event.preventDefault();
     });
 
@@ -72,6 +80,15 @@ if (!gotTheLock) {
 
   app.whenReady().then(async () => {
     await initLogger();
+    if (session && session.defaultSession && typeof session.defaultSession.setPermissionRequestHandler === "function") {
+      const ALLOWED_PERMISSIONS = new Set(["clipboard-sanitized-write"]);
+      session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => {
+        const isLocalApp =
+          typeof webContents?.getURL === "function" &&
+          webContents.getURL().startsWith("file://");
+        callback(isLocalApp && ALLOWED_PERMISSIONS.has(permission));
+      });
+    }
     registerIpcHandlers();
 
     const mainWindow = createWindow();

@@ -220,6 +220,18 @@ test("the dependency scan reports a nested lookup failure and renders details on
   expect(results.textContent).toContain("Dependency check incomplete");
   expect(results.textContent).not.toContain("All dependencies satisfied");
   expect(results.textContent).not.toContain("Lookup failed");
-  results.querySelector("button").click();
+  results.querySelector('button[aria-expanded]').click();
   expect(results.textContent).toContain("Lookup failed");
+
+  // Dismiss button hides and clears completed dependency check results
+  results.querySelector('button[aria-label="Close dependency check results"]').click();
+  expect(results.style.display).toBe("none");
+  expect(results.childElementCount).toBe(0);
+
+  // Switching away from the Mods tab hides completed results as well
+  document.getElementById("checkDepsBtn").click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(results.style.display).toBe("block");
+  document.dispatchEvent(new CustomEvent("dzlinux:tab-changed", { detail: { tab: "browser" } }));
+  expect(results.style.display).toBe("none");
 });

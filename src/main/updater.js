@@ -1,5 +1,5 @@
 const { autoUpdater } = require("electron-updater");
-const { app } = require("electron");
+const { app, BrowserWindow } = require("electron");
 const axios = require("axios");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -11,6 +11,9 @@ autoUpdater.logger = console;
 const REPO_OWNER = "dawiisss";
 const REPO_NAME = "DzLinux";
 const RELEASE_PAGE = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest`;
+let hasCheckedAppImageMetadata = false;
+let primaryWindow = null;
+let registeredHandlers = null;
 
 function isSystemInstall() {
   if (!app.isPackaged || isAppImage()) return false;
@@ -97,7 +100,7 @@ async function checkForUpdates() {
   try {
     const { data } = await axios.get(
       `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest`,
-      { timeout: 10000 },
+      { timeout: 10000, maxContentLength: 2 * 1024 * 1024, maxBodyLength: 2 * 1024 * 1024 },
     );
     let latestVersion = (data.tag_name || "").replace(/^v/, "");
     const currentVersion = app.getVersion();
@@ -110,6 +113,7 @@ async function checkForUpdates() {
     let appImageInfo;
     if (isApp) {
       const checked = await autoUpdater.checkForUpdates();
+      hasCheckedAppImageMetadata = true;
       appImageInfo = checked?.updateInfo;
       if (!appImageInfo || compareVersions(appImageInfo.version, currentVersion) <= 0) {
         return { kind: "not-available", currentVersion };
@@ -138,53 +142,84 @@ async function checkForUpdates() {
   }
 }
 
+async function ensureAppImageUpdateChecked() {
+  if (hasCheckedAppImageMetadata) return;
+  await autoUpdater.checkForUpdates();
+  hasCheckedAppImageMetadata = true;
+}
+
 function normalizeReleaseNotes(notes) {
   return Array.isArray(notes)
-    ? notes.map(n => n.note).join("\n") : String(notes || "");
+    ? notes
+        .filter((n) => n !== null && n !== undefined)
+        .map((n) => (typeof n === "string" ? n : String(n.note || "")))
+        .filter(Boolean)
+        .join("\n")
+    : String(notes || "");
+}
+
+function broadcastUpdaterEvent(channel, payload) {
+  const targets = [];
+  if (primaryWindow && !primaryWindow.isDestroyed()) {
+    targets.push(primaryWindow);
+  }
+  if (BrowserWindow && typeof BrowserWindow.getAllWindows === "function") {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win && !win.isDestroyed() && !targets.includes(win)) {
+        targets.push(win);
+      }
+    }
+  }
+  for (const win of targets) {
+    if (payload === undefined) win.webContents.send(channel);
+    else win.webContents.send(channel, payload);
+  }
 }
 
 function setupAutoUpdater(mainWindow) {
+  primaryWindow = mainWindow;
+  if (registeredHandlers && typeof autoUpdater.removeListener === "function") {
+    for (const [event, handler] of Object.entries(registeredHandlers)) {
+      autoUpdater.removeListener(event, handler);
+    }
+  }
+
   // Availability is returned by checkForUpdates only after metadata is ready.
   // electron-updater emits update-available before its check promise settles.
-
-  autoUpdater.on("update-not-available", () => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("update-not-available");
-    }
-  });
-
-  autoUpdater.on("download-progress", (progress) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("update-download-progress", {
+  registeredHandlers = {
+    "update-not-available": () => {
+      broadcastUpdaterEvent("update-not-available");
+    },
+    "download-progress": (progress) => {
+      broadcastUpdaterEvent("update-download-progress", {
         percent: progress.percent,
         transferred: progress.transferred,
         total: progress.total,
         bytesPerSecond: progress.bytesPerSecond,
       });
-    }
-  });
-
-  autoUpdater.on("update-downloaded", (info) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("update-downloaded", {
+    },
+    "update-downloaded": (info) => {
+      broadcastUpdaterEvent("update-downloaded", {
         version: info.version,
       });
-    }
-  });
-
-  autoUpdater.on("error", (err) => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send("update-error", {
+    },
+    error: (err) => {
+      broadcastUpdaterEvent("update-error", {
         message: err.message,
       });
-    }
-  });
+    },
+  };
+
+  for (const [event, handler] of Object.entries(registeredHandlers)) {
+    autoUpdater.on(event, handler);
+  }
 }
 
 module.exports = {
   autoUpdater,
   setupAutoUpdater,
   checkForUpdates,
+  ensureAppImageUpdateChecked,
   compareVersions,
   isSystemInstall,
   isAppImage,

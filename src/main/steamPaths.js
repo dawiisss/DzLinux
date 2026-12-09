@@ -67,12 +67,22 @@ async function findDayzWorkshopFolderAsync() {
   return "";
 }
 
+function extractSteamappsDir(modDirectory) {
+  if (typeof modDirectory !== "string" || !modDirectory) return "";
+  const normalized = path.normalize(modDirectory);
+  const parts = normalized.split(path.sep);
+  const idx = parts.findIndex((seg) => seg.toLowerCase() === "steamapps");
+  if (idx === -1) return "";
+  const rootPrefix = normalized.startsWith(path.sep) ? path.sep : "";
+  return rootPrefix + path.join(...parts.slice(rootPrefix ? 1 : 0, idx + 1));
+}
+
 async function findDayzSteamappsFolderAsync(modDirectory) {
-  if (modDirectory && modDirectory.includes("steamapps")) {
-    const candidate = modDirectory.split("steamapps")[0] + "steamapps";
-    const dayzExe = path.join(candidate, "common", "DayZ", "DayZ_x64.exe");
+  const fromModDir = extractSteamappsDir(modDirectory);
+  if (fromModDir) {
+    const dayzExe = path.join(fromModDir, "common", "DayZ", "DayZ_x64.exe");
     if (await existsAsync(dayzExe)) {
-      return candidate;
+      return fromModDir;
     }
   }
 
@@ -83,9 +93,9 @@ async function findDayzSteamappsFolderAsync(modDirectory) {
     }
   }
 
-  // Fallback: if modDirectory contains steamapps, return that even if dayzExe wasn't verified
-  if (modDirectory && modDirectory.includes("steamapps")) {
-    return modDirectory.split("steamapps")[0] + "steamapps";
+  // Fallback: if modDirectory has a steamapps segment, return that even if dayzExe wasn't verified
+  if (fromModDir) {
+    return fromModDir;
   }
 
   return "";

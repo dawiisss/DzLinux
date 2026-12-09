@@ -3,6 +3,7 @@ node_modules/
 
 # Build and Distribution Directories
 dist/
+.flatpak-builder/
 
 # Local Configurations & Cache Files
 settings.json

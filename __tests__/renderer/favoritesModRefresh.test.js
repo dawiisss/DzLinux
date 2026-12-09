@@ -80,6 +80,10 @@ beforeAll(async () => {
   await initFavorites();
 });
 
+afterAll(() => {
+  jest.restoreAllMocks();
+});
+
 beforeEach(async () => {
   jest.clearAllMocks();
   cancelServerModQueries();

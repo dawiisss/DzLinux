@@ -16,12 +16,14 @@ function parseLaunchTokens(launchParams) {
   );
 }
 
+const EXEC_TIMEOUT_MS = 5000;
+
 function checkGameMode() {
   return new Promise((resolve) => {
-    execFile("gamemoded", ["-t"], (error, _stdout) => {
+    execFile("gamemoded", ["-t"], { timeout: EXEC_TIMEOUT_MS, killSignal: "SIGKILL" }, (error, _stdout) => {
       if (error) {
-        execFile("which", ["gamemoderun"], (err2, stdout2) => {
-          resolve(!err2 && stdout2.trim().length > 0);
+        execFile("which", ["gamemoderun"], { timeout: EXEC_TIMEOUT_MS, killSignal: "SIGKILL" }, (err2, stdout2) => {
+          resolve(!err2 && String(stdout2 || "").trim().length > 0);
         });
       } else {
         resolve(true);

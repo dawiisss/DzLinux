@@ -73,6 +73,9 @@ async function readDocument() {
     entries.push(entry);
   }
   // Keep the complete original, including duplicate legacy entries, for recovery.
+  if (typeof fs.mkdir === "function") {
+    await fs.mkdir(path.dirname(file), { recursive: true });
+  }
   try { await fs.writeFile(file + ".v1-backup", text, { flag: "wx", mode: 0o600 }); }
   catch (error) { if (error.code !== "EEXIST") throw error; }
   const document = validateDocument({ schemaVersion: 2, revision: 1, entries });

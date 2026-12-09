@@ -1,8 +1,15 @@
 import { createDialog, element, button } from "../dialog.js";
 
+let currentGroupsDialog = null;
+
 export function openFavoriteGroups(getGroups, onSaved) {
+  currentGroupsDialog?.close();
   let busy = false;
   const dialog = createDialog("Manage favorite groups");
+  currentGroupsDialog = dialog;
+  dialog.addEventListener("close", () => {
+    if (currentGroupsDialog === dialog) currentGroupsDialog = null;
+  });
   dialog.classList.add("favorite-groups-dialog");
   dialog.append(element("p", "watch-help", "Groups organize favorites. Deleting a group moves its servers to Ungrouped."));
   const error = element("p", "watch-error"); error.setAttribute("role", "alert");

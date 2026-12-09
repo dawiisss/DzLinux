@@ -157,7 +157,10 @@ export async function refreshLocalModsCache(options = {}) {
   }
 }
 
+let loadModsGeneration = 0;
+
 export async function loadInstalledMods(options = {}) {
+  const myGeneration = ++loadModsGeneration;
   const tbody = document.getElementById("installedModsListBody");
   tbody.innerHTML =
     '<tr><td colspan="6" class="empty-state-msg" style="padding: 30px;">Scanning Workshop storage pipeline...</td></tr>';
@@ -171,6 +174,7 @@ export async function loadInstalledMods(options = {}) {
     sizeComplete: false,
     stale: false,
   };
+  if (myGeneration !== loadModsGeneration) return;
 
   const isHardRootFailure =
     snapshot.status === "unavailable" &&
@@ -209,6 +213,7 @@ export async function loadInstalledMods(options = {}) {
     window.api.ui
       .getDiskSpace(state.settings.modDirectory)
       .then((space) => {
+        if (myGeneration !== loadModsGeneration) return;
         if (space) {
           const totalGB =
             Math.round((space.total / (1024 * 1024 * 1024)) * 10) / 10;
@@ -236,6 +241,7 @@ export async function loadInstalledMods(options = {}) {
         }
       })
       .catch((err) => {
+        if (myGeneration !== loadModsGeneration) return;
         console.error("Disk space query failed:", err);
         document.getElementById("diskSpaceReadout").textContent =
           "Unknown disk capacity";
@@ -348,10 +354,10 @@ export async function loadInstalledMods(options = {}) {
     const tdId = document.createElement("td");
     const idSpan = document.createElement("span");
     idSpan.textContent = mod.id;
+    idSpan.setAttribute("role", "button");
+    idSpan.setAttribute("tabindex", "0");
     if (/^\d+$/.test(mod.id)) {
-      idSpan.className = "workshop-id-cell";
-      idSpan.title = "Click to open Steam Workshop";
-      idSpan.addEventListener("click", () => {
+      const openWorkshopAction = () => {
         showToast(
           `Opening Workshop for ${mod.name || mod.id}`,
           "#2ec4b6",
@@ -360,16 +366,31 @@ export async function loadInstalledMods(options = {}) {
         window.api.mods.openWorkshop(mod.id).catch((err) => {
           showToast(`Failed to open Workshop: ${err.message}`, "#ff5a5f", "alert");
         });
+      };
+      idSpan.className = "workshop-id-cell";
+      idSpan.title = "Click to open Steam Workshop";
+      idSpan.addEventListener("click", openWorkshopAction);
+      idSpan.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openWorkshopAction();
+        }
       });
       const wsIcon = document.createElement("app-icon");
       wsIcon.setAttribute("name", "external-link");
       idSpan.appendChild(wsIcon);
     } else {
+      const copyIdAction = () => {
+        copyToClipboard(mod.id, "Mod ID copied to clipboard");
+      };
       idSpan.className = "ip-cell";
       idSpan.title = "Click to copy ID";
-      idSpan.addEventListener("click", () => {
-        copyToClipboard(mod.id);
-        showToast("Mod ID copied to clipboard", "#2ec4b6", "clipboard");
+      idSpan.addEventListener("click", copyIdAction);
+      idSpan.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          copyIdAction();
+        }
       });
       const copyIcon = document.createElement("app-icon");
       copyIcon.setAttribute("name", "copy");
@@ -394,16 +415,19 @@ export async function loadInstalledMods(options = {}) {
     const tdModified = document.createElement("td");
     tdModified.style.color = "var(--text-muted)";
     tdModified.style.fontSize = "0.82rem";
-    const date = new Date(mod.lastModified);
+    const date = mod.lastModified ? new Date(mod.lastModified) : null;
     tdModified.textContent =
-      date.toLocaleDateString() +
-      " " +
-      date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      date && Number.isFinite(date.getTime()) && date.getTime() > 0
+        ? date.toLocaleDateString() +
+          " " +
+          date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "Unknown";
 
     const tdActions = document.createElement("td");
     tdActions.style.textAlign = "right";
 
     const openFolderBtn = document.createElement("button");
+    openFolderBtn.type = "button";
     openFolderBtn.className = "btn btn-outline";
     openFolderBtn.style.padding = "6px 12px";
     openFolderBtn.style.fontSize = "0.75rem";
@@ -417,6 +441,7 @@ export async function loadInstalledMods(options = {}) {
     tdActions.appendChild(openFolderBtn);
 
     const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
     deleteBtn.className = "btn btn-danger";
     deleteBtn.style.padding = "6px 12px";
     deleteBtn.style.fontSize = "0.75rem";
@@ -424,22 +449,39 @@ export async function loadInstalledMods(options = {}) {
     deleteBtn.addEventListener("click", async () => {
       deleteBtn.textContent = "Removing...";
       deleteBtn.disabled = true;
-      const success = await window.api.steamworks.unsubscribe(mod.id);
-      if (success) {
-        await window.api.mods.delete(mod.id);
+      try {
+        const success = await window.api.steamworks.unsubscribe(mod.id);
+        if (!success) {
+          showToast("Failed to unsubscribe", "#ff5a5f", "alert");
+          deleteBtn.textContent = "Unsubscribe";
+          deleteBtn.disabled = false;
+          return;
+        }
+        const deleted = await window.api.mods.delete(mod.id);
+        if (deleted === false) {
+          showToast(
+            `${mod.name} unsubscribed, but local files could not be removed`,
+            "#ff9f1c",
+            "alert",
+          );
+          deleteBtn.textContent = "Unsubscribe";
+          deleteBtn.disabled = false;
+          return;
+        }
         tr.remove();
         state.localMods = state.localMods.filter((m) => m.id !== mod.id);
         state.localModsSet.delete(mod.id);
         document.getElementById("totalModsCount").textContent =
           state.localMods.length;
         let totalSizeMB = 0;
-        state.localMods.forEach((m) => (totalSizeMB += m.sizeMB));
+        state.localMods.forEach((m) => (totalSizeMB += m.sizeMB || 0));
         const totalSizeGB = Math.round((totalSizeMB / 1024) * 10) / 10;
         document.getElementById("totalModsSize").textContent =
           `${totalSizeGB} GB`;
         showToast(`${mod.name} unsubscribed`, "#2ec4b6", "trash");
-      } else {
-        showToast("Failed to unsubscribe", "#ff5a5f", "alert");
+      } catch (err) {
+        console.error(`Failed to unsubscribe mod ${mod.id}:`, err);
+        showToast(`Failed to unsubscribe: ${err.message}`, "#ff5a5f", "alert");
         deleteBtn.textContent = "Unsubscribe";
         deleteBtn.disabled = false;
       }
@@ -461,10 +503,11 @@ export async function loadInstalledMods(options = {}) {
     window.api.mods
       .checkUpdatesDetailed(state.localMods)
       .then((result) => {
+        if (myGeneration !== loadModsGeneration) return;
         const misMatchBanner = document.getElementById("mismatchBanner");
         if (!misMatchBanner) return;
 
-        if (result.outdatedMods && result.outdatedMods.length > 0) {
+        if (result && result.outdatedMods && result.outdatedMods.length > 0) {
           const count = result.outdatedMods.length;
           const names = result.outdatedMods
             .slice(0, 3)
@@ -480,11 +523,11 @@ export async function loadInstalledMods(options = {}) {
               <div style="font-size:0.8rem;color:var(--text-muted);margin-top:2px;">${names}${escapeHtml(more)}</div>
             </div>
           </div>
-          <button id="updateAllMismatchBtn" class="btn" style="padding:6px 14px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;">
+          <button type="button" id="updateAllMismatchBtn" class="btn" style="padding:6px 14px;font-size:0.8rem;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;">
             <app-icon name="download" style="width: 0.95rem; height: 0.95rem;"></app-icon>
             Update all
           </button>
-          <button aria-label="Dismiss Mismatch Banner" title="Dismiss" id="dismissMismatchBtn" class="btn btn-outline" style="padding:6px 10px;font-size:0.75rem;">✕</button>
+          <button type="button" aria-label="Dismiss Mismatch Banner" title="Dismiss" id="dismissMismatchBtn" class="btn btn-outline" style="padding:6px 10px;font-size:0.75rem;">✕</button>
         `;
 
           document
@@ -505,24 +548,52 @@ export async function loadInstalledMods(options = {}) {
               const generation = (misMatchBanner.dataset.generation = (
                 parseInt(misMatchBanner.dataset.generation || "0", 10) + 1
               ).toString());
-              for (const mod of result.outdatedMods) {
-                if (misMatchBanner.dataset.generation !== generation) break;
-                showToast(`Updating ${mod.name}...`, "#ff9f1c", "download");
-                await window.api.steamworks.subscribe(mod.id);
-                await new Promise((r) => setTimeout(r, 500));
+              let aborted = false;
+              let failedCount = 0;
+              try {
+                for (const mod of result.outdatedMods) {
+                  if (misMatchBanner.dataset.generation !== generation) {
+                    aborted = true;
+                    return;
+                  }
+                  showToast(`Updating ${mod.name}...`, "#ff9f1c", "download");
+                  try {
+                    const ok = await window.api.steamworks.subscribe(mod.id);
+                    if (ok === false) failedCount++;
+                  } catch (err) {
+                    failedCount++;
+                    console.error(`Failed to queue update for mod ${mod.id}:`, err);
+                  }
+                  await new Promise((r) => setTimeout(r, 500));
+                }
+                if (!aborted) {
+                  if (failedCount > 0) {
+                    showToast(
+                      `Queued updates with ${failedCount} failure${failedCount > 1 ? "s" : ""}`,
+                      "#ff9f1c",
+                      "alert",
+                    );
+                  } else {
+                    showToast("All outdated mods queued for update", "#2ec4b6", "check");
+                  }
+                }
+              } finally {
+                if (misMatchBanner.dataset.generation === generation && btn.isConnected) {
+                  btn.innerHTML = `
+                    <app-icon name="download" style="width: 0.95rem; height: 0.95rem;"></app-icon>
+                    Update All
+                  `;
+                  btn.disabled = false;
+                }
               }
-              btn.innerHTML = `
-                <app-icon name="download" style="width: 0.95rem; height: 0.95rem;"></app-icon>
-                Update All
-              `;
-              btn.disabled = false;
-              showToast("All outdated mods queued for update", "#2ec4b6", "check");
             });
 
           result.outdatedMods.forEach((mod) => {
             const nameCell = document.getElementById(`mod-name-cell-${mod.id}`);
             if (nameCell) {
+              nameCell.querySelectorAll(".workshop-mismatch-badge").forEach((el) => el.remove());
               const warning = document.createElement("div");
+              warning.className = "workshop-mismatch-badge";
               warning.style.fontWeight = "700";
               warning.style.color = "#ffb703";
               warning.style.marginTop = "4px";
@@ -764,10 +835,35 @@ export async function initModManager() {
     window.api.deps.cancelBatch(activeScan);
     activeScan = null;
   };
+  const hideDepsContainer = () => {
+    cancelScan();
+    depsContainer.style.display = "none";
+    depsContainer.replaceChildren();
+  };
+  const createDismissDepsBtn = () => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-outline";
+    btn.setAttribute("aria-label", "Close dependency check results");
+    btn.title = "Dismiss";
+    btn.style.padding = "4px 8px";
+    btn.style.fontSize = "0.75rem";
+    btn.style.marginLeft = "12px";
+    btn.style.flexShrink = "0";
+    btn.textContent = "✕";
+    btn.addEventListener("click", hideDepsContainer);
+    return btn;
+  };
+  const attachBannerDismiss = (banner) => {
+    banner.style.display = "flex";
+    banner.style.alignItems = "center";
+    banner.style.justifyContent = "space-between";
+    banner.style.gap = "12px";
+    banner.appendChild(createDismissDepsBtn());
+  };
   document.addEventListener("dzlinux:tab-changed", ({ detail }) => {
-    if (detail?.tab !== "mods" && activeScan !== null) {
-      cancelScan();
-      depsContainer.style.display = "none";
+    if (detail?.tab !== "mods") {
+      hideDepsContainer();
     }
   });
   document.getElementById("checkDepsBtn").addEventListener("click", async () => {
@@ -786,8 +882,11 @@ export async function initModManager() {
         const emptyNotice = document.createElement("div");
         emptyNotice.style.color = "var(--text-dim)";
         emptyNotice.style.padding = "15px";
-        emptyNotice.textContent = installedComplete || installedScan?.reason === "not-configured"
+        const msg = document.createElement("span");
+        msg.textContent = installedComplete || installedScan?.reason === "not-configured"
           ? "No mods to analyze." : "Could not verify installed mods.";
+        emptyNotice.appendChild(msg);
+        attachBannerDismiss(emptyNotice);
         depsContainer.replaceChildren(emptyNotice);
         return;
       }
@@ -885,21 +984,25 @@ export async function initModManager() {
         notice.style.color = "#ffb703";
         notice.style.fontSize = "0.85rem";
         notice.style.fontWeight = "700";
+        const content = document.createElement("span");
         const icon = document.createElement("app-icon");
         icon.setAttribute("name", "alert");
         icon.setAttribute("aria-hidden", "true");
-        notice.appendChild(icon);
-        notice.appendChild(document.createTextNode(
+        content.appendChild(icon);
+        content.appendChild(document.createTextNode(
           omittedRoots > 0
             ? ` Dependency check incomplete. ${omittedRoots} installed mods could not be included.`
             : " Dependency check incomplete. Some requirements could not be verified.",
         ));
+        notice.appendChild(content);
+        if (totalMissingDeps === 0) attachBannerDismiss(notice);
         depsContainer.prepend(notice);
       }
 
       if (totalMissingDeps > 0) {
         const warningBanner = document.createElement("div");
         warningBanner.style.marginTop = "12px";
+        warningBanner.style.marginBottom = "8px";
         warningBanner.style.padding = "10px 15px";
         warningBanner.style.background = "rgba(255,90,95,0.1)";
         warningBanner.style.border = "1px solid #ff5a5f";
@@ -907,13 +1010,17 @@ export async function initModManager() {
         warningBanner.style.color = "#ff5a5f";
         warningBanner.style.fontSize = "0.85rem";
         warningBanner.style.fontWeight = "700";
-        warningBanner.innerHTML = `<app-icon name="alert" aria-hidden="true"></app-icon> ${totalMissingDeps} Missing transitive dependencies detected — Subscribe via Workshop to resolve`;
+        const content = document.createElement("span");
+        content.innerHTML = `<app-icon name="alert" aria-hidden="true"></app-icon> ${totalMissingDeps} Missing transitive dependencies detected — Subscribe via Workshop to resolve`;
+        warningBanner.appendChild(content);
+        attachBannerDismiss(warningBanner);
         depsContainer.insertBefore(warningBanner, depsContainer.firstChild);
       }
 
       if (!hasErrors && totalMissingDeps === 0) {
         const okBanner = document.createElement("div");
         okBanner.style.marginTop = "12px";
+        okBanner.style.marginBottom = "8px";
         okBanner.style.padding = "10px 15px";
         okBanner.style.background = "rgba(46,196,182,0.1)";
         okBanner.style.border = "1px solid var(--accent-green)";
@@ -922,12 +1029,22 @@ export async function initModManager() {
         okBanner.style.fontSize = "0.85rem";
         okBanner.style.fontWeight = "700";
         okBanner.style.fontFamily = "'Share Tech Mono', monospace";
-        okBanner.innerHTML = `<app-icon name="check" aria-hidden="true"></app-icon> All dependencies satisfied`;
+        const content = document.createElement("span");
+        content.innerHTML = `<app-icon name="check" aria-hidden="true"></app-icon> All dependencies satisfied`;
+        okBanner.appendChild(content);
+        attachBannerDismiss(okBanner);
         depsContainer.insertBefore(okBanner, depsContainer.firstChild);
       }
     } catch (e) {
       if (activeScan !== requestId) return;
-      depsContainer.innerHTML = `<div style="color:#ff5a5f;padding:15px;">Failed to resolve dependencies: ${escapeHtml(e.message)}</div>`;
+      const errBanner = document.createElement("div");
+      errBanner.style.color = "#ff5a5f";
+      errBanner.style.padding = "15px";
+      const msg = document.createElement("span");
+      msg.textContent = `Failed to resolve dependencies: ${e.message}`;
+      errBanner.appendChild(msg);
+      attachBannerDismiss(errBanner);
+      depsContainer.replaceChildren(errBanner);
       console.error("Dependency resolver error:", e);
     } finally {
       if (activeScan === requestId) activeScan = null;

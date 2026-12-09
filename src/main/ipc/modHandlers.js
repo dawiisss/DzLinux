@@ -8,6 +8,31 @@ const { isValidModId } = require("../validation");
 
 function registerModHandlers() {
   const dependencyScans = new WeakMap();
+  const updateChecks = new WeakMap();
+
+  const runAbortableUpdateCheck = async (sender, mods, detailed) => {
+    const validMods = (Array.isArray(mods) ? mods : [])
+      .filter((m) => m && isValidModId(m.id))
+      .slice(0, 1000);
+    if (!sender) {
+      return detailed
+        ? modManager.checkModUpdatesDetailed(validMods)
+        : modManager.checkModUpdates(validMods);
+    }
+    updateChecks.get(sender)?.abort();
+    const controller = new AbortController();
+    const abort = () => controller.abort();
+    updateChecks.set(sender, controller);
+    if (typeof sender.once === "function") sender.once("destroyed", abort);
+    try {
+      return detailed
+        ? await modManager.checkModUpdatesDetailed(validMods, { signal: controller.signal })
+        : await modManager.checkModUpdates(validMods, false, { signal: controller.signal });
+    } finally {
+      if (typeof sender.removeListener === "function") sender.removeListener("destroyed", abort);
+      if (updateChecks.get(sender) === controller) updateChecks.delete(sender);
+    }
+  };
   ipcMain.handle("subscribe-mod", (_event, modId) => {
     if (!isValidModId(modId)) return Promise.reject(new Error("Invalid modId"));
     return shell.openExternal(
@@ -28,19 +53,11 @@ function registerModHandlers() {
     }
     return steamDependencyResolver.getModDownloadSizes(modIds);
   });
-  ipcMain.handle("check-mod-updates", (_event, mods) =>
-    modManager.checkModUpdates(
-      (Array.isArray(mods) ? mods : []).filter(
-        (m) => m && isValidModId(m.id),
-      ),
-    ),
+  ipcMain.handle("check-mod-updates", (event, mods) =>
+    runAbortableUpdateCheck(event?.sender, mods, false),
   );
-  ipcMain.handle("check-mod-updates-detailed", (_event, mods) =>
-    modManager.checkModUpdatesDetailed(
-      (Array.isArray(mods) ? mods : []).filter(
-        (m) => m && isValidModId(m.id),
-      ),
-    ),
+  ipcMain.handle("check-mod-updates-detailed", (event, mods) =>
+    runAbortableUpdateCheck(event?.sender, mods, true),
   );
   ipcMain.handle("delete-mod", (_event, modId) => modManager.deleteMod(modId));
   ipcMain.handle("open-mod-folder", (_event, modId) =>
