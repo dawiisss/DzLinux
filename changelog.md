@@ -10,6 +10,35 @@ All notable changes to the DzLinux launcher project will be documented in this f
 
 ### Fixed
 
+## [2.1.4] - 2026-12-09
+
+### Security
+
+- **Hardened Proton launch options:** Custom Proton paths are verified against discovered Steam Proton installations before launching, `%command%` launch wrappers are limited to trusted gaming tools (`gamemoderun`, `mangohud`, `gamescope`, `prime-run`, `taskset`, `nice`, `obs-gamecapture`), and unsafe loader environment variables (such as `LD_PRELOAD` and `NODE_OPTIONS`) are blocked.
+- **Stricter filesystem and Workshop guards:** Filesystem checks no longer expose arbitrary files in your home directory, root or system directories cannot be configured as the Workshop mod folder, and mod folder deletion/open actions verify that targets are real directories inside the configured Workshop folder rather than symlinks.
+- **Safer UI rendering and offline privacy:** Icon components and toast notifications now render safely without raw HTML injection sinks. The external Google Fonts request on startup has been removed so the app stays offline-friendly and enforces a stricter Content Security Policy.
+- **Hardened Electron window and URL checks:** Explicit `sandbox` and `webSecurity` flags, redirect/webview guards, strict `http:`/`https:` URL validation, bounded HTTP response limits, and safer GitHub Actions SHA pinning have been added.
+- **Hardened fake server filtering:** Strengthened server list checks to detect and exclude spoofed redirect servers and non-DayZ servers—filtering out entries that advertise modded or custom-map servers with 0 valid Workshop mods, send malformed mod-list packets, or report a non-DayZ game ID.
+- **Dependency security updates:** Updated transitive overrides (`cross-spawn`, `ws`, `tar`, `glob`, and `minimatch`) and refreshed `pnpm-lock.yaml` to resolve all critical and high `pnpm audit` advisories.
+
+### Fixed
+
+- **Linux installer on Debian, Ubuntu, Fedora, and openSUSE:** Fixed a shell bug where reading `/etc/os-release` overwrote the detected release version and aborted installation on most Linux distributions. The installer now also handles `apt` sandbox permissions, supports openSUSE (`zypper`), performs atomic `/opt/dzlinux` upgrades with safe file permissions, and installs a verified 512×512 icon.
+- **Debian and RPM package dependencies:** Restored full Electron runtime library dependencies in `.deb` and `.rpm` packages so installs work reliably on minimal Linux systems.
+- **Arch Linux (PKGBUILD) and Flatpak desktop integration:** Bundled the app icon and license in release archives, fixed the Wayland `.desktop` entry name and `xdg-utils` dependency for Arch, and added desktop entry, icon, AppStream metadata, audio, notification, and Flatpak Steam permissions to the Flatpak manifest.
+- **Cached server mod list hang:** Expanding a previously visited modded server in the Server Browser no longer gets stuck on `"Querying server for mod list..."`.
+- **Mod Manager reliability:** Fixed stuck buttons and silent failures when unsubscribing, deleting, or updating outdated mods; prevented duplicate `"Workshop Mismatch"` badges on rapid refreshes; fixed `NaN GB` / `Invalid Date` edge cases; fixed toast message overwrites when copying a Mod ID; added a close button and tab-switch auto-hide for Check Dependencies results; and made Workshop update checks cancellable.
+- **Settings and Loadout error feedback:** Failed auto-saves, loadout saves, sidebar pin toggles, log opens, and external link launches now surface clear error notifications instead of failing silently, and custom Proton paths stay visible in the Settings dropdown.
+- **Application startup and crash resilience:** Startup errors while loading version or settings no longer leave the UI unresponsive, corrupted History files can be cleared cleanly from the app, diagnostic logs now preserve full error messages and stack traces, and background tools (`gamemoded`, `df`, Steamworks worker) can no longer hang or remain orphaned.
+- **IPv6 and multi-view edge cases:** Fixed right-click menu crashes and address formatting/copying for IPv6 servers, isolated mod download status updates between Server Browser and Favorites, kept confirmation modals from colliding when opened back-to-back, and ensured `"Hide full"` does not hide servers reporting `0` max players.
+- **AppImage auto-updates:** Ensured update metadata is fetched before downloading updates, prevented background update events from popping up intrusive dialogs, and handled structured release notes cleanly.
+
+### Changed
+
+- **Faster Server Browser rendering and pings:** Cached server favorite keys and indexed servers for O(1) lookups during sorting, filtering, country dropdown updates, and mod enrichment, eliminating redundant full-list scans during live ping sweeps.
+- **Accessibility and UI casing consistency:** Added dialog ARIA attributes and `Escape` key dismissal to modals and menus, made About links and Workshop IDs keyboard-accessible, standardized `DzLinux` footer casing, and removed forced all-caps styling on buttons, modal headers, and Steam profile names.
+- **Cleaner developer tooling and docs:** Updated `.husky/pre-commit` to use `pnpm`, enabled ESLint on `build/sync-versions.js`, updated `SECURITY.md` supported versions, and refreshed `README.md` install commands.
+
 ## [2.1.3] - 2026-11-25
 
 ### Fixed
