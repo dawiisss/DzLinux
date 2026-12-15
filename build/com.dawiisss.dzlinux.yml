@@ -32,8 +32,8 @@ modules:
       - if [ -f /app/main/dzlinux.png ]; then install -Dm644 /app/main/dzlinux.png /app/share/icons/hicolor/512x512/apps/com.dawiisss.dzlinux.png; fi
     sources:
       - type: archive
-        url: https://github.com/dawiisss/DzLinux/releases/download/v2.1.3/dzlinux-2.1.3.tar.gz
-        sha256: 6998a45e636e99d8a02de9d5a2ee2ab9500b01ba54946ee8d151eeb31a651861
+        url: https://github.com/dawiisss/DzLinux/releases/download/v2.1.4/dzlinux-2.1.4.tar.gz
+        sha256: 8b2614fc0c477e8ad9721491fee93e5b8c1e215763acb9c53c221f03875949b3
       - type: script
         dest-filename: dzlinux.sh
         commands:
