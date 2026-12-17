@@ -1,0 +1,161 @@
+diff --git a/lib/GlobalUdpSocket.js b/lib/GlobalUdpSocket.js
+--- a/lib/GlobalUdpSocket.js
++++ b/lib/GlobalUdpSocket.js
+@@ -1,3 +1,5 @@
++import { once } from 'node:events'
++import { isIPv6 } from 'node:net'
+ import { createSocket } from 'node:dgram'
+ import { debugDump } from './HexUtil.js'
+ import { promisify } from 'node:util'
+@@ -5,25 +7,23 @@
+ 
+ export default class GlobalUdpSocket {
+   constructor ({ port }) {
+-    this.socket = null
++    this.sockets = new Map()
+     this.callbacks = new Set()
+     this.debuggingCallbacks = new Set()
+     this.logger = new Logger()
+     this.port = port
+   }
+ 
+-  async _getSocket () {
+-    if (!this.socket) {
+-      const udpSocket = createSocket({
+-        type: 'udp4',
+-        reuseAddr: true
+-      })
++  async _getSocket (address) {
++    const type = isIPv6(address) ? 'udp6' : 'udp4'
++    if (!this.sockets.has(type)) {
++      const udpSocket = createSocket({ type, reuseAddr: true, ipv6Only: type === 'udp6' })
+       udpSocket.unref()
+       udpSocket.on('message', (buffer, rinfo) => {
+         const fromAddress = rinfo.address
+         const fromPort = rinfo.port
+         this.logger.debug(log => {
+-          log(fromAddress + ':' + fromPort + ' <--UDP(' + this.port + ')')
++          log(fromAddress + ':' + fromPort + ' <--UDP(' + udpSocket.address().port + ')')
+           log(debugDump(buffer))
+         })
+         for (const callback of this.callbacks) {
+@@ -33,19 +33,23 @@
+       udpSocket.on('error', e => {
+         this.logger.debug('UDP ERROR:', e)
+       })
+-      await promisify(udpSocket.bind).bind(udpSocket)(this.port)
+-      this.port = udpSocket.address().port
+-      this.socket = udpSocket
++      const ready = once(udpSocket, 'listening').then(() => udpSocket).catch(error => {
++        this.sockets.delete(type)
++        try { udpSocket.close() } catch { /* bind may have already closed it */ }
++        throw error
++      })
++      this.sockets.set(type, ready)
++      udpSocket.bind(this.port)
+     }
+-    return this.socket
++    return this.sockets.get(type)
+   }
+ 
+   async send (buffer, address, port, debug) {
+-    const socket = await this._getSocket()
++    const socket = await this._getSocket(address)
+ 
+     if (debug) {
+       this.logger._print(log => {
+-        log(address + ':' + port + ' UDP(' + this.port + ')-->')
++        log(address + ':' + port + ' UDP(' + socket.address().port + ')-->')
+         log(debugDump(buffer))
+       })
+     }
+diff --git a/protocols/valve.js b/protocols/valve.js
+--- a/protocols/valve.js
++++ b/protocols/valve.js
+@@ -98,7 +98,10 @@
+       state.version = reader.string()
+ 
+       const extraFlag = reader.uint(1)
+-      if (extraFlag & 0x80) state.gamePort = reader.uint(2)
++      if (extraFlag & 0x80) {
++        state.gamePort = reader.uint(2)
++        state.raw.gamePort = state.gamePort
++      }
+       if (extraFlag & 0x10) state.raw.steamid = reader.uint(8).toString()
+       if (extraFlag & 0x40) {
+         state.raw.sourcetvport = reader.uint(2)
+diff --git a/dist/index.cjs b/dist/index.cjs
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -13554,8 +13554,10 @@
+       }
+       state.version = reader.string();
+       const extraFlag = reader.uint(1);
+-      if (extraFlag & 128)
++      if (extraFlag & 128) {
+         state.gamePort = reader.uint(2);
++        state.raw.gamePort = state.gamePort;
++      }
+       if (extraFlag & 16)
+         state.raw.steamid = reader.uint(8).toString();
+       if (extraFlag & 64) {
+@@ -17953,24 +17955,22 @@
+ var import_node_util4 = require("node:util");
+ var GlobalUdpSocket = class {
+   constructor({ port }) {
+-    this.socket = null;
++    this.sockets = new Map();
+     this.callbacks = /* @__PURE__ */ new Set();
+     this.debuggingCallbacks = /* @__PURE__ */ new Set();
+     this.logger = new Logger();
+     this.port = port;
+   }
+-  async _getSocket() {
+-    if (!this.socket) {
+-      const udpSocket = (0, import_node_dgram.createSocket)({
+-        type: "udp4",
+-        reuseAddr: true
+-      });
++  async _getSocket(address) {
++    const type = (0, import_node_net2.isIPv6)(address) ? "udp6" : "udp4";
++    if (!this.sockets.has(type)) {
++      const udpSocket = (0, import_node_dgram.createSocket)({ type, reuseAddr: true, ipv6Only: type === "udp6" });
+       udpSocket.unref();
+       udpSocket.on("message", (buffer, rinfo) => {
+         const fromAddress = rinfo.address;
+         const fromPort = rinfo.port;
+         this.logger.debug((log) => {
+-          log(fromAddress + ":" + fromPort + " <--UDP(" + this.port + ")");
++          log(fromAddress + ":" + fromPort + " <--UDP(" + udpSocket.address().port + ")");
+           log(debugDump(buffer));
+         });
+         for (const callback of this.callbacks) {
+@@ -17980,17 +17980,21 @@
+       udpSocket.on("error", (e) => {
+         this.logger.debug("UDP ERROR:", e);
+       });
+-      await (0, import_node_util4.promisify)(udpSocket.bind).bind(udpSocket)(this.port);
+-      this.port = udpSocket.address().port;
+-      this.socket = udpSocket;
+-    }
+-    return this.socket;
++      const ready = require("node:events").once(udpSocket, "listening").then(() => udpSocket).catch((error) => {
++        this.sockets.delete(type);
++        try { udpSocket.close(); } catch { /* bind may have already closed it */ }
++        throw error;
++      });
++      this.sockets.set(type, ready);
++      udpSocket.bind(this.port);
++    }
++    return this.sockets.get(type);
+   }
+   async send(buffer, address, port, debug) {
+-    const socket = await this._getSocket();
++    const socket = await this._getSocket(address);
+     if (debug) {
+       this.logger._print((log) => {
+-        log(address + ":" + port + " UDP(" + this.port + ")-->");
++        log(address + ":" + port + " UDP(" + socket.address().port + ")-->");
+         log(debugDump(buffer));
+       });
+     }

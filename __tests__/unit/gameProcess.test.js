@@ -1,7 +1,7 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { isGameRunning, waitForGameEnd } = require("../../src/main/game/gameProcess");
+const { isGameRunning, waitForGameEnd, snapshotSteamGameProcessLogs, waitForSteamLogGameEnd } = require("../../src/main/game/gameProcess");
 
 describe("gameProcess", () => {
   let procDir;
@@ -31,7 +31,7 @@ describe("gameProcess", () => {
     test("finds the game by executable and ignores other processes", async () => {
       addProcess(1, ["steam", "-applaunch", "221100", ""].join("\x00"));
       addProcess(5, ["zsh", "-c", "grep DayZ_x64.exe /tmp/notes; echo done", ""].join("\x00"));
-      fs.mkdirSync(path.join(procDir, "sys"));
+      await fs.promises.mkdir(path.join(procDir, "sys"));
       expect(await isGameRunning(procDir)).toBe(false);
 
       addProcess(2, ["Z:\\steamapps\\common\\DayZ\\DayZ_x64.exe", "-connect=1.2.3.4", ""].join("\x00"));
@@ -44,7 +44,7 @@ describe("gameProcess", () => {
     });
 
     test("skips processes whose cmdline cannot be read", async () => {
-      fs.mkdirSync(path.join(procDir, "3"));
+      await fs.promises.mkdir(path.join(procDir, "3"));
       expect(await isGameRunning(procDir)).toBe(false);
     });
   });
@@ -83,6 +83,67 @@ describe("gameProcess", () => {
       await waitUntil(() => onEnded.mock.calls.length > 0);
       expect(onEnded).toHaveBeenCalledTimes(1);
       expect(onEnded).toHaveBeenCalledWith("proc-unavailable");
+    });
+  });
+
+  describe("waitForSteamLogGameEnd", () => {
+    test("ignores prior sessions, stays locked past startup timeout while running, and unlocks on Remove 221100", async () => {
+      const logFile = path.join(procDir, "gameprocess_log.txt");
+      await fs.promises.writeFile(
+        logFile,
+        "[2026-12-11 10:00:00] AppID 221100 adding PID 100 as a tracked process\n" +
+        "[2026-12-11 10:05:00] Remove 221100 from running list\n",
+      );
+      const states = await snapshotSteamGameProcessLogs([logFile]);
+      const onEnded = jest.fn();
+      waitForSteamLogGameEnd(onEnded, states, { pollIntervalMs: 5, startTimeoutMs: 120 });
+
+      await new Promise((r) => setTimeout(r, 15));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      // Write partial line first, then finish the add-PID line before startup timeout expires.
+      await fs.promises.appendFile(logFile, "[2026-12-11 11:00:00] AppID 221100 adding PID ");
+      await new Promise((r) => setTimeout(r, 15));
+      await fs.promises.appendFile(logFile, "4242 as a tracked process\n");
+
+      // Wait past startTimeoutMs (120ms); lock must stay held while the game is running.
+      await new Promise((r) => setTimeout(r, 150));
+      expect(onEnded).not.toHaveBeenCalled();
+
+      await fs.promises.appendFile(logFile, "[2026-12-11 11:30:00] Remove 221100 from running list\n");
+      await waitUntil(() => onEnded.mock.calls.length > 0);
+      expect(onEnded).toHaveBeenCalledTimes(1);
+      expect(onEnded).toHaveBeenCalledWith("game-ended");
+    });
+
+    test("detects an exit at the beginning of a larger replacement log", async () => {
+      const logFile = path.join(procDir, "gameprocess_log.txt");
+      const start = "AppID 221100 adding PID 42 as a tracked process\n";
+      const end = "Remove 221100 from running list\n";
+      await fs.promises.writeFile(logFile, start + end);
+      const states = await snapshotSteamGameProcessLogs([logFile]);
+      await fs.promises.appendFile(logFile, start);
+      const onEnded = jest.fn();
+      waitForSteamLogGameEnd(onEnded, states, { pollIntervalMs: 5, startTimeoutMs: 100 });
+      await new Promise(resolve => setTimeout(resolve, 130));
+      expect(onEnded).not.toHaveBeenCalled();
+      await fs.promises.writeFile(logFile + ".next", end + "other process\n".repeat(30));
+      await fs.promises.rename(logFile + ".next", logFile);
+      await waitUntil(() => onEnded.mock.calls.length > 0);
+      expect(onEnded).toHaveBeenCalledWith("game-ended");
+    });
+
+    test("times out when the game never enters the running list", async () => {
+      const logFile = path.join(procDir, "gameprocess_log.txt");
+      await fs.promises.writeFile(logFile, "old content that is longer than the rotated file\n");
+      const states = await snapshotSteamGameProcessLogs([logFile]);
+      const onEnded = jest.fn();
+      waitForSteamLogGameEnd(onEnded, states, { pollIntervalMs: 5, startTimeoutMs: 20 });
+
+      await fs.promises.writeFile(logFile, "[2026-12-11 12:00:00] AppID 99999 adding PID 12 as a tracked process\n");
+      await waitUntil(() => onEnded.mock.calls.length > 0);
+      expect(onEnded).toHaveBeenCalledTimes(1);
+      expect(onEnded).toHaveBeenCalledWith("start-timeout");
     });
   });
 });

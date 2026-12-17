@@ -152,7 +152,8 @@ async function prepareLaunch(ip, port, mods, assertCurrent) {
 
   assertCurrent();
   const modString = buildModString(settings, mods);
-  const extraParams = buildExtraParams(settings);
+  const customProton = Boolean(settings.protonPath && settings.protonPath !== "default");
+  const extraParams = buildExtraParams(settings, !customProton);
 
   const portStr =
     port !== undefined && port !== null && port !== ""
@@ -171,7 +172,7 @@ async function prepareLaunch(ip, port, mods, assertCurrent) {
   }
   args.push(...extraParams);
 
-  if (settings.protonPath && settings.protonPath !== "default") {
+  if (customProton) {
     await launchViaProton(args, settings, handleGameExit, assertCurrent);
   } else {
     const envAssignments = getLaunchEnvAssignments(settings);
@@ -181,7 +182,7 @@ async function prepareLaunch(ip, port, mods, assertCurrent) {
       );
     }
     await launchViaSteam(ip, port, modString, extraParams, {
-      handleGameExit,
+      modDirectory: settings.modDirectory, handleGameExit,
       inspectGameLogs: (startedAt) => publishExitDiagnostic(startedAt, true),
       assertCurrent,
     });

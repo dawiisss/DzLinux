@@ -5,7 +5,7 @@ function createNotifications(onClick) {
   const active = new Set();
   return {
     deliver(event) {
-      if (!DesktopNotification.isSupported()) return;
+      if (!DesktopNotification || typeof DesktopNotification.isSupported !== "function" || !DesktopNotification.isSupported()) return;
       try {
         if (active.size >= 100) {
           const oldest = active.values().next().value;
@@ -18,7 +18,10 @@ function createNotifications(onClick) {
         });
         active.add(notification);
         notification.on("close", () => active.delete(notification));
-        notification.on("failed", () => active.delete(notification));
+        notification.on("failed", (_evt, error) => {
+          active.delete(notification);
+          console.error("Watchlist desktop notification failed:", error);
+        });
         notification.on("click", () => {
           active.delete(notification);
           const win = BrowserWindow.getAllWindows().find((window) => !window.isDestroyed());

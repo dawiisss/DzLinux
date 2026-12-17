@@ -2,7 +2,7 @@ const fs = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
-const { syncVersions } = require("../../build/sync-versions");
+const { syncVersions, newerPin } = require("../../build/sync-versions");
 
 describe("syncVersions", () => {
   let tmpDir;
@@ -67,6 +67,26 @@ describe("syncVersions", () => {
     } finally {
       logSpy.mockRestore();
     }
+  });
+
+  test.each(["PKGBUILD", "com.dawiisss.dzlinux.yml"])("preserves both manifests when %s already pins a newer release", async newer => {
+    const paths = ["PKGBUILD", "com.dawiisss.dzlinux.yml"].map(file => path.join(tmpDir, "build", file));
+    const newerPath = path.join(tmpDir, "build", newer);
+    await fs.writeFile(newerPath, (await fs.readFile(newerPath, "utf8")).replaceAll("2.1.2", "2.10.0"));
+    const originals = await Promise.all(paths.map(file => fs.readFile(file, "utf8")));
+    const archive = path.join(tmpDir, "dzlinux-2.9.10.tar.gz");
+    await fs.writeFile(archive, "older release");
+    await syncVersions(tmpDir, archive, "2.9.10");
+    expect(await Promise.all(paths.map(file => fs.readFile(file, "utf8")))).toEqual(originals);
+  });
+
+  test("compares stable release pins using only built-in Node modules", async () => {
+    const source = await fs.readFile(path.resolve(__dirname, "../../build/sync-versions.js"), "utf8");
+    expect(source).not.toMatch(/require\(["']semver["']\)/);
+    expect(newerPin("2.10.0", "2.1.4")).toBe(true);
+    expect(newerPin("2.1.4+build.1", "2.1.4")).toBe(false);
+    expect(newerPin("2.1.4", "2.1.4+build.9")).toBe(false);
+    expect(() => newerPin("2.1.4-rc.1", "2.1.4")).toThrow("Invalid stable release");
   });
 
   test("rejects PKGBUILD with SKIP checksum", async () => {

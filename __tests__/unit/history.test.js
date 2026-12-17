@@ -118,6 +118,15 @@ test("preserves malformed history and allows a later retry after repair", async 
   expect(await historyManager.getHistoryRecords()).toEqual([]);
 });
 
+test.each(["{broken", '{"history":{}}', "[]", '"text"', "42", "true", "null"])("retries a failed legacy migration after the settings file is repaired", async contents => {
+  const legacy = path.join(mockTestDir, "settings.json");
+  await fs.promises.writeFile(legacy, contents);
+  await expect(historyManager.getHistoryRecords()).rejects.toThrow();
+  await expect(fs.promises.access(file())).rejects.toMatchObject({ code: "ENOENT" });
+  await fs.promises.writeFile(legacy, JSON.stringify({ history: [server] }));
+  await expect(historyManager.getHistoryRecords()).resolves.toEqual([expect.objectContaining({ ip: server.ip, name: server.name })]);
+});
+
 test("serializes cold-start records and clear in invocation order", async () => {
   const pending = [historyManager.recordConnection(server), historyManager.recordConnection({ ...server, ip: "127.0.0.2" })];
   pending.push(historyManager.clearAllHistory());

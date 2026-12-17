@@ -34,7 +34,7 @@ describe("ipcHandlers", () => {
       fetchDayZServers: jest.fn().mockResolvedValue({ servers: [], hostedAvailable: true }),
       refreshServerModCache: jest
         .fn()
-        .mockResolvedValue({ mods: [{ id: "1", name: "M" }] }),
+        .mockResolvedValue({ mods: [{ id: "1", name: "M" }], modded: true, timestamp: 123456 }),
     };
     mockGame = {
       checkMods: jest.fn().mockResolvedValue({ missingMods: [], hasAllMods: true }),
@@ -288,14 +288,14 @@ describe("ipcHandlers", () => {
       expect(mockServers.refreshServerModCache).not.toHaveBeenCalled();
     });
 
-    test("refresh-mod-cache returns mods for valid input", async () => {
+    test("refresh-mod-cache returns mods and verification timestamp for valid input", async () => {
       const result = await handlers.get("refresh-mod-cache")(
         event,
         "1.2.3.4",
         2302,
         2303,
       );
-      expect(result).toEqual([{ id: "1", name: "M" }]);
+      expect(result).toEqual({ mods: [{ id: "1", name: "M" }], modded: true, modsVerifiedAt: 123456 });
     });
   });
 
@@ -624,6 +624,35 @@ describe("ipcHandlers", () => {
       const snapshot = { revision: 5, entries: [] };
       mockWatchlist.events.emit("changed", snapshot);
       expect(event.sender.send).toHaveBeenCalledWith("watchlist:changed", snapshot);
+    });
+    test("startup alerts emitted before snapshot are buffered and flushed when renderer subscribes", async () => {
+      const alert = { eventId: "evt-1", watchId: "w-1", condition: "At least 1 free slot", server: { ip: "1.2.3.4", port: 2302, name: "Server 1" } };
+      mockWatchlist.events.emit("alert", alert);
+      expect(event.sender.send).not.toHaveBeenCalledWith("watchlist:alert", alert);
+      await handlers.get("watchlist:snapshot")(event);
+      expect(event.sender.send).not.toHaveBeenCalledWith("watchlist:alert", alert);
+      await handlers.get("watchlist:ready")(event);
+      expect(event.sender.send).toHaveBeenCalledWith("watchlist:alert", alert);
+    });
+    test("multiple startup alerts flush as a single summary preserving total count above the detail cap", async () => {
+      for (let i = 1; i <= 25; i++) {
+        mockWatchlist.events.emit("alert", {
+          eventId: `evt-${i}`,
+          watchId: `w-${i}`,
+          condition: "At least 1 free slot",
+          server: { ip: "1.2.3.4", port: 2300 + i, name: `Server ${i}` },
+        });
+      }
+      await handlers.get("watchlist:ready")(event);
+      expect(event.sender.send).not.toHaveBeenCalledWith("watchlist:alert", expect.anything());
+      expect(event.sender.send).toHaveBeenCalledWith("watchlist:alert-summary", expect.objectContaining({
+        count: 25,
+        watchIds: expect.arrayContaining(["w-6", "w-25"]),
+      }));
+      const summary = event.sender.send.mock.calls.find(([ch]) => ch === "watchlist:alert-summary")[1];
+      expect(summary.alerts).toHaveLength(20);
+      expect(summary.alerts[0].watchId).toBe("w-6");
+      expect(summary.alerts[19].watchId).toBe("w-25");
     });
   });
 

@@ -4,6 +4,18 @@ jest.mock("../../src/renderer/feedback.js", () => ({ showToast: jest.fn() }));
 jest.mock("../../src/renderer/modManager.js", () => ({ triggerSteamworksSync: jest.fn() }));
 
 const { state } = require("../../src/renderer/state.js");
+
+test("a declined download opens its Workshop page without starting a progress timer", async () => {
+  const { triggerSteamworksSync } = jest.requireActual("../../src/renderer/modManager.js");
+  state.activeDownloads = new Map();
+  window.api = { steamworks: { subscribe: jest.fn().mockResolvedValue(false) },
+    mods: { subscribe: jest.fn().mockResolvedValue() } };
+  const label = document.createElement("span");
+  await triggerSteamworksSync("123", "Test mod", label);
+  expect(window.api.mods.subscribe).toHaveBeenCalledWith("123");
+  expect(label.textContent).toBe("Subscribe in Steam");
+  expect(state.activeDownloads.size).toBe(0);
+});
 const { buildDetailRow } = require("../../src/renderer/serverRow.js");
 const { showToast } = require("../../src/renderer/feedback.js");
 

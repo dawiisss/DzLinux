@@ -8,7 +8,22 @@ All notable changes to the DzLinux launcher project will be documented in this f
 
 ### Changed
 
+- Documented which services the launcher contacts and when repeat Watchlist alerts fire.
+
 ### Fixed
+
+- **Watchlist notifications:** Fixed `Keep watching` watches getting stuck on `"Condition met"` and never re-notifying after their cooldown, on app launch, or after pausing and resuming (while keeping outage-based gating for `"Server back online"` and single-alert pausing for `"Alert once"`). Startup alerts are now buffered until the UI finishes loading so initial in-app notifications are not missed, and desktop notification failures are logged.
+- One-shot alerts now reach the subscribed window even when another watch is edited during the same check. Reading a Watchlist snapshot during startup no longer consumes queued alerts.
+- Watchlist auto-join skips expired checks and checks made before suspend, even when a save finishes after resume.
+- The Server Browser and Favorites refresh expanded rows, installed-mod badges and server categories together. Older requests can no longer overwrite newer mod lists, including confirmed empty lists. Verified lists expire after 24 hours even when the launcher stays open.
+- The Server Browser merges equivalent addresses and keeps saved query ports across changes in hostname case or IPv6 spelling. Native IPv6 and IPv4-mapped addresses now use the correct UDP socket.
+- A ping on a shared host can no longer make Connect use another server's mods. Servers with confirmed port forwarding can specify the advertised game port in `custom_servers.json`.
+- The dependency inspector reads required items from the public DayZ Workshop page when Steam omits them from its API response. Unavailable requirements are marked incomplete. Downloads that Steam declines to queue now show their actual status.
+- A failed migration from legacy settings preserves History for a later retry.
+- Default game launches support Flatpak Steam and the desktop Steam handler. Launch diagnostics omit custom game arguments, and custom Proton validates each gaming wrapper, its options, and tuning variables before starting DayZ.
+- When both Steam clients are installed, DzLinux checks which one has DayZ in its libraries. Canceling a launch during log setup prevents the Steam handoff, and rotating Steam logs no longer hides game exits from the launcher.
+- The hosted directory updater preserves the previous list through source outages and limits its Git commit to the directory file. Retrying an older release preserves newer Arch and Flatpak package pins.
+- Removed a Linux-unused Windows packaging dependency that brought in a vulnerable version of `glob`.
 
 ## [2.1.4] - 2026-12-09
 

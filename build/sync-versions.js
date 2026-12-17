@@ -3,6 +3,19 @@ const { createReadStream } = require("node:fs");
 const { createHash } = require("node:crypto");
 const path = require("node:path");
 
+function releaseParts(value) {
+  const match = /^(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
+  if (!match) throw new Error(`Invalid stable release ${value}`);
+  return match.slice(1).map((part) => BigInt(part));
+}
+
+function newerPin(pin, version) {
+  const left = releaseParts(pin);
+  const right = releaseParts(version);
+  const index = left.findIndex((part, i) => part !== right[i]);
+  return index >= 0 && left[index] > right[index];
+}
+
 async function syncVersions(rootDir = path.resolve(__dirname, ".."), archivePath, overrideVersion) {
   // 1. Determine target version (overrideVersion takes precedence over package.json)
   let version = overrideVersion;
@@ -40,6 +53,10 @@ async function syncVersions(rootDir = path.resolve(__dirname, ".."), archivePath
   if (archivePath) {
     if (version.includes("-")) {
       throw new Error(`PKGBUILD pkgver cannot contain hyphens: ${version}`);
+    }
+    if ([currentSource[1], currentPkgver[1].trim()].some((pin) => newerPin(pin, version))) {
+      console.log(`A newer release is already pinned. Skipping v${version}.`);
+      return;
     }
     const archiveName = `dzlinux-${version}.tar.gz`;
     if (path.basename(archivePath) !== archiveName) throw new Error(`Expected release archive ${archiveName}`);
@@ -97,4 +114,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { syncVersions };
+module.exports = { syncVersions, newerPin };

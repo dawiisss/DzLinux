@@ -640,15 +640,14 @@ export async function triggerSteamworksSync(modId, modName, statusLabel) {
     const success = await window.api.steamworks.subscribe(modId);
     if (!isCurrent()) { stop(); return; }
     if (!success) {
-      stop();
-      window.api.mods.subscribe(modId).catch((err) => {
-        showToast(`Failed to subscribe: ${err.message}`, "#ff5a5f", "alert");
-      });
-      showToast(`Opening Steam for ${modName}`, "#2ec4b6", "download");
+      await window.api.mods.subscribe(modId);
+      if (!isCurrent()) return;
+      showToast(`Download was not queued. Opened the Workshop page for ${modName}.`, "#ff9f1c", "download");
       if (entry.statusLabel) {
-        entry.statusLabel.textContent = "Subscribing...";
-        entry.statusLabel.style.color = "var(--accent)";
+        entry.statusLabel.textContent = "Subscribe in Steam";
+        entry.statusLabel.style.color = "#ff9f1c";
       }
+      stop();
       return;
     }
 
@@ -755,6 +754,7 @@ export async function triggerSteamworksSync(modId, modName, statusLabel) {
     console.error(err);
     const owned = isCurrent();
     stop();
+    if (owned) showToast(`Could not start the download for ${modName}.`, "#ff5a5f", "alert");
     if (owned && entry.statusLabel?.isConnected) {
       entry.statusLabel.textContent = "Sync failed";
       entry.statusLabel.style.color = "#ff5a5f";

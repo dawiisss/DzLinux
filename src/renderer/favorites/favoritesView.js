@@ -142,7 +142,23 @@ export function createFavoritesView(tbody, onAction, resolveServer) {
       cursor = row.nextSibling;
       if (expanded) {
         let detail = details.get(entry.id);
-        if (!detail) { detail = createDetail(server); details.set(entry.id, detail); }
+        if (!detail) {
+          detail = createDetail(server);
+          details.set(entry.id, detail);
+        } else if (
+          detail._modsVerifiedAt !== server.modsVerifiedAt ||
+          detail._modScanSnapshot !== state.modScanSnapshot ||
+          detail._localModsSet !== state.localModsSet
+        ) {
+          const scrollTop = detail.querySelector(".detail-container")?.scrollTop || 0;
+          const updated = createDetail(server);
+          detail.replaceWith(updated);
+          cursor = row.nextSibling;
+          const container = updated.querySelector(".detail-container");
+          if (container) container.scrollTop = scrollTop;
+          details.set(entry.id, updated);
+          detail = updated;
+        }
         if (detail !== cursor) tbody.insertBefore(detail, cursor);
         cursor = detail.nextSibling;
       } else if (details.has(entry.id)) { details.get(entry.id).remove(); details.delete(entry.id); cursor = row.nextSibling; }

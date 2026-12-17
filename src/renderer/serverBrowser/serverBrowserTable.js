@@ -248,7 +248,18 @@ export function renderServers() {
     if (serverRow && server) {
       let detailRow = document.getElementById(`detail-${savedExpandedId}`);
       if (!detailRow) {
-         detailRow = buildDetailRow(server);
+        detailRow = buildDetailRow(server);
+      } else if (
+        detailRow._modsVerifiedAt !== server.modsVerifiedAt ||
+        detailRow._modScanSnapshot !== state.modScanSnapshot ||
+        detailRow._localModsSet !== state.localModsSet
+      ) {
+        const containerScrollTop = detailRow.querySelector(".detail-container")?.scrollTop || 0;
+        const updated = buildDetailRow(server);
+        detailRow.replaceWith(updated);
+        const updatedContainer = updated.querySelector(".detail-container");
+        if (updatedContainer) updatedContainer.scrollTop = containerScrollTop;
+        detailRow = updated;
       }
       detailRow.scrollTop = savedScrollTop;
       serverRow.after(detailRow);

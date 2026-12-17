@@ -60,6 +60,17 @@ test.each([[[], "0"], [null, "—"]])("an automatic result %j displays %s", asyn
   expect(row.querySelector(".server-mod-count").textContent).toBe(count);
 });
 
+test.each([
+  { mods: [] },
+  { mods: [{ id: "111", name: "Old" }] },
+])("requeries an expired mounted mod result $mods", async ({ mods }) => {
+  const value = { ...server(), mods, hasQueriedMods: true, modsVerifiedAt: Date.now() - 86400000 };
+  show(value);
+  await loadServerMods(value);
+  expect(window.api.servers.queryMods).toHaveBeenCalledTimes(1);
+  expect(value.mods).toEqual([{ id: "123", name: "CF" }]);
+});
+
 test("cached results populate replacement rows immediately without another network query", async () => {
   const value = server();
   show(value);

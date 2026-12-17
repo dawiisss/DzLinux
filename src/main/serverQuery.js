@@ -1,4 +1,7 @@
 const { GameDig } = require("gamedig");
+const { canonicalHost, isValidPort } = require("./validation");
+const { key: addressKey, parseLegacy } = require("./favoritesModel");
+const { matchesGamePort, queryHost } = require("../shared/queryPort");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
@@ -18,42 +21,57 @@ const QUERY_PORT_CACHE_FILE = path.join(userDataPath, "query_port_cache.json");
 const QUERY_PORT_CACHE_TTL = 30 * 24 * 60 * 60 * 1000; // 30 days per entry
 const QUERY_PORT_CACHE_MAX_ENTRIES = 5000;
 
-// Module-level singleton — loaded once at startup, shared across all concurrent queries.
-// The in-memory Map is the authoritative cache; reads are always against this singleton.
-// Writes use a read-merge-write pattern against the on-disk file to survive parallel
-// saves from concurrent GameDig queries (especially background batch pinging).
+// Query results are hints. Only local configuration can establish forwarding.
 const queryPortCache = new Map();
+const forwardedPorts = new Map();
 let cacheLoadPromise = null;
 let cacheLoaded = false;
 
-// Load the GameDig query port cache from disk — returns a Map of "ip:gamePort" → queryPort
-// Entries older than QUERY_PORT_CACHE_TTL are silently evicted on load
+async function loadForwardedPorts() {
+  try {
+    const file = path.join(userDataPath, "custom_servers.json");
+    const servers = JSON.parse(await fs.promises.readFile(file, "utf8"));
+    if (!Array.isArray(servers)) return;
+    for (const server of servers) {
+      if (!isValidPort(server?.queryPort) || !isValidPort(server.advertisedGamePort)) continue;
+      let key;
+      try { key = addressKey(server); }
+      catch { continue; }
+      forwardedPorts.set(key, {
+        queryPort: Number(server.queryPort),
+        advertisedGamePort: Number(server.advertisedGamePort),
+      });
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") console.warn("Could not load custom query mappings:", error.message);
+  }
+}
+
+async function loadQueryPorts() {
+  try {
+    const data = JSON.parse(await fs.promises.readFile(QUERY_PORT_CACHE_FILE, "utf8"));
+    const now = Date.now();
+    for (const [rawKey, entry] of Object.entries(data?.entries || {})) {
+      if (!isValidPort(entry?.port) || !Number.isFinite(entry.timestamp) ||
+          now - entry.timestamp >= QUERY_PORT_CACHE_TTL) continue;
+      let key;
+      try { key = addressKey(parseLegacy(rawKey)); }
+      catch { continue; }
+      if ((queryPortCache.get(key)?.timestamp ?? 0) >= entry.timestamp) continue;
+      // Older versions inferred advertisedGamePort from mismatching replies.
+      // Retain the endpoint, but never let that inference override identity.
+      queryPortCache.set(key, { port: Number(entry.port), timestamp: entry.timestamp });
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT") console.error("Failed to read query port cache:", error.message);
+  }
+}
+
 async function ensureQueryPortCacheLoaded() {
   if (cacheLoaded) return;
   if (cacheLoadPromise) return cacheLoadPromise;
 
-  cacheLoadPromise = fs.promises
-    .readFile(QUERY_PORT_CACHE_FILE, "utf8")
-    .then((content) => {
-      const data = JSON.parse(content);
-      if (data && data.entries) {
-        const now = Date.now();
-        for (const [key, entry] of Object.entries(data.entries)) {
-          if (entry.timestamp && now - entry.timestamp < QUERY_PORT_CACHE_TTL) {
-            queryPortCache.set(key, {
-              port: entry.port,
-              timestamp: entry.timestamp,
-            });
-          }
-        }
-        console.log(`Query port cache loaded: ${queryPortCache.size} valid entries`);
-      }
-    })
-    .catch((e) => {
-      if (e.code !== "ENOENT") {
-        console.error("Failed to read query port cache:", e.message);
-      }
-    })
+  cacheLoadPromise = Promise.all([loadQueryPorts(), loadForwardedPorts()])
     .finally(() => {
       cacheLoaded = true;
       cacheLoadPromise = null;
@@ -82,13 +100,9 @@ function performWrite() {
 
   currentWritePromise = currentWritePromise.then(async () => {
     try {
-      const entries = {};
-      for (const [key, val] of queryPortCache.entries()) {
-        entries[key] = { port: val.port, timestamp: val.timestamp };
-      }
       await writeJsonAtomically(QUERY_PORT_CACHE_FILE, {
         timestamp: Date.now(),
-        entries,
+        entries: Object.fromEntries(queryPortCache),
       });
     } catch (e) {
       console.error("Failed to write query port cache:", e.message);
@@ -129,12 +143,76 @@ module.exports = {
   },
 };
 
-// Shared GameDig query — tries cached port first (30-day TTL), then game port with
-// offsets +1/+2/+3, then Steam query fallback 27016. On success the working port
-// is atomically persisted; on cached-port failure the stale entry is evicted.
-// Uses a module-level singleton cache to survive parallel batch pinging.
+function parseGameDigState(state, qp, requireMods) {
+  // A2S_INFO includes population even when the player roster is omitted.
+  const players = Number.isInteger(state.numplayers)
+    ? state.numplayers
+    : Number.isInteger(state.raw?.numplayers)
+      ? state.raw.numplayers
+      : state.players?.length || 0;
+  // Watch conditions use reported values, never display fallbacks.
+  const reportedPlayers = Number.isInteger(state.numplayers) && state.numplayers >= 0
+    ? state.numplayers : Number.isInteger(state.raw?.numplayers) && state.raw.numplayers >= 0
+      ? state.raw.numplayers : null;
+  const reportedCapacity = Number.isInteger(state.maxplayers) && state.maxplayers > 0 ? state.maxplayers : null;
+  const raw = state.raw || {};
+
+  let mods = null;
+  if (Array.isArray(raw.dayzMods)) {
+    const { isValidModId } = require("./validation");
+    mods = raw.dayzMods
+      .filter((m) => m && isValidModId(m.workshopId))
+      .slice(0, 500)
+      .map((m) => ({
+        id: String(m.workshopId),
+        name: typeof m.title === "string" && m.title.trim()
+          ? m.title.slice(0, 200)
+          : `Mod ${m.workshopId}`,
+      }));
+  } else if (raw.dayzMods && typeof raw.dayzMods === "object" &&
+             Object.keys(raw.dayzMods).length === 0) {
+    // GameDig uses an empty object for an empty, successfully read payload.
+    mods = [];
+  }
+  if (requireMods && mods === null) return null;
+
+  let time = "";
+  const tags = raw.tags || {};
+  const tagValues = Array.isArray(tags) ? tags : Object.values(tags);
+  for (const t of tagValues) {
+    if (typeof t === "string" && /^\d{1,2}:\d{2}$/.test(t)) {
+      time = t;
+      break;
+    }
+  }
+
+  const thirdPerson = !tagValues.includes("no3rd");
+  const modded = tagValues.includes("mod") || Boolean(mods?.length);
+  const rawMap = state.map || raw.rules?.island;
+  const map = typeof rawMap === "string" ? rawMap.slice(0, 100) : "";
+
+  return {
+    ping: state.ping,
+    players,
+    maxPlayers: state.maxplayers || 60,
+    reportedPlayers,
+    reportedCapacity,
+    queryPort: qp,
+    name: typeof state.name === "string" ? state.name.slice(0, 200) : state.name,
+    status: "online",
+    mods,
+    time,
+    map,
+    thirdPerson,
+    modded,
+    password: state.password || false,
+  };
+}
+
+// A confirmed mapping takes priority over cached and directory endpoints.
+// Detailed queries can also discover a new endpoint if those fail.
 async function queryServerGameDig(ip, port, queryPort, signal, {
-  infoOnly = false, discover = false, requireMods = false,
+  infoOnly = false, discover = false, requireMods = false, mapping = null,
 } = {}) {
   if (signal?.aborted) return null;
   const settingsMod = require("./settings");
@@ -147,16 +225,21 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
   await ensureQueryPortCacheLoaded();
   if (signal?.aborted) return null;
   const p = parseInt(port, 10);
+  if (typeof ip !== "string") return null;
+  ip = canonicalHost(ip);
   const cacheKey = `${ip}:${p}`;
+  const host = queryHost(ip);
 
   // Read from the module-level singleton — never loads from disk mid-flight
   const cached = queryPortCache.get(cacheKey);
   const cachedPort = cached ? cached.port : null;
+  const activeMapping = mapping || forwardedPorts.get(cacheKey);
 
   // A recovered cached port is preferable to a potentially stale hosted port
   // during bulk sweeps. Detailed queries still discover all fallback ports.
   const queryPorts = [];
   const preferredPorts = infoOnly ? [cachedPort, queryPort] : [queryPort, cachedPort];
+  if (activeMapping) preferredPorts.unshift(activeMapping.queryPort ?? activeMapping.port);
   for (const candidate of preferredPorts) {
     const qp = Number(candidate);
     if (Number.isInteger(qp) && qp > 0 && qp <= 65535 && !queryPorts.includes(qp)) {
@@ -182,7 +265,7 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
     try {
       const state = await queryLimiter.run(() => GameDig.query({
         type: "dayz",
-        host: ip,
+        host,
         port: qp,
         maxRetries: 1,
         socketTimeout: infoOnly ? 1000 : 2000,
@@ -192,82 +275,20 @@ async function queryServerGameDig(ip, port, queryPort, signal, {
         requestRules: !infoOnly,
       }), signal);
       if (signal?.aborted || !state) return null;
-
-      // A2S_INFO includes population even when the player roster is omitted.
-      const players = Number.isInteger(state.numplayers)
-        ? state.numplayers
-        : Number.isInteger(state.raw?.numplayers)
-          ? state.raw.numplayers
-          : state.players?.length || 0;
-      // Watch conditions use reported values, never display fallbacks.
-      const reportedPlayers = Number.isInteger(state.numplayers) && state.numplayers >= 0
-        ? state.numplayers : Number.isInteger(state.raw?.numplayers) && state.raw.numplayers >= 0
-          ? state.raw.numplayers : null;
-      const reportedCapacity = Number.isInteger(state.maxplayers) && state.maxplayers > 0 ? state.maxplayers : null;
-      const raw = state.raw || {};
-
-      let mods = null;
-      if (Array.isArray(raw.dayzMods)) {
-        const { isValidModId } = require("./validation");
-        mods = raw.dayzMods
-          .filter((m) => m && isValidModId(m.workshopId))
-          .slice(0, 500)
-          .map((m) => ({
-            id: String(m.workshopId),
-            name: typeof m.title === "string" && m.title.trim()
-              ? m.title.slice(0, 200)
-              : `Mod ${m.workshopId}`,
-          }));
-      } else if (raw.dayzMods && typeof raw.dayzMods === "object" &&
-                 Object.keys(raw.dayzMods).length === 0) {
-        // GameDig uses an empty object for an empty, successfully read payload.
-        mods = [];
-      }
-      if (requireMods && mods === null) continue;
-
-      let time = "";
-      const tags = raw.tags || {};
-      const tagValues = Array.isArray(tags) ? tags : Object.values(tags);
-      for (const t of tagValues) {
-        if (typeof t === "string" && /^\d{1,2}:\d{2}$/.test(t)) {
-          time = t;
-          break;
-        }
+      if (!matchesGamePort(state, p, qp, queryPort, activeMapping)) {
+        if (qp === cachedPort) deleteQueryPortCacheEntry(cacheKey);
+        continue;
       }
 
-      const thirdPerson = !tagValues.includes("no3rd");
-      const modded = tagValues.includes("mod") || Boolean(mods?.length);
-      const rawMap = state.map || raw.rules?.island;
-      const map = typeof rawMap === "string" ? rawMap.slice(0, 100) : "";
+      const parsed = parseGameDigState(state, qp, requireMods);
+      if (!parsed) continue;
 
-      // Cache the working query port if it differs from what's already stored.
-      // Uses atomic read-merge-write to survive concurrent saves from parallel queries.
-      if (qp !== cachedPort) {
-        saveQueryPortCacheEntry(cacheKey, qp);
-      }
+      if (qp !== cachedPort) saveQueryPortCacheEntry(cacheKey, qp);
 
-      return {
-        ping: state.ping,
-        players,
-        maxPlayers: state.maxplayers || 60,
-        reportedPlayers,
-        reportedCapacity,
-        queryPort: qp,
-        name: typeof state.name === "string" ? state.name.slice(0, 200) : state.name,
-        status: "online",
-        mods,
-        time,
-        map,
-        thirdPerson,
-        modded,
-        password: state.password || false,
-      };
+      return parsed;
     } catch {
       if (signal?.aborted) return null;
-      // Cached port failed — the query port likely changed, evict the stale entry.
-      // Uses atomic read-merge-write so parallel saves aren't clobbered.
-      // Subsequent iterations will scan the regular port offsets and cache the
-      // new working port if one is found.
+      // Evict the stale endpoint so discovery can replace it.
       if (cachedPort !== null && qp === cachedPort) {
         deleteQueryPortCacheEntry(cacheKey);
       }

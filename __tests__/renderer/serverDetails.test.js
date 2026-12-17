@@ -369,3 +369,29 @@ test("R13: favorite-placeholder to hosted-row transition preserves expanded deta
   expect(row.querySelector(".server-name-cell").textContent).toBe("Now Hosted Server");
   expect(row.querySelector(".player-badge").textContent).toBe("8/60");
 });
+
+test("background Workshop scan completion rebuilds an expanded detail row's badges without collapsing", async () => {
+  state.modScanSnapshot = { scanId: 1, root: "/mods", status: "complete", mods: [] };
+  state.localMods = [];
+  state.localModsSet = new Set();
+  resolveQuery([{ id: "123", name: "CF" }]);
+  await settleQuery();
+
+  const beforeDetail = document.getElementById("detail-test-server");
+  expect(beforeDetail.querySelector(".mod-pill.missing")).not.toBeNull();
+  expect(beforeDetail.querySelector('button[aria-label="Subscribe and Download"]')).not.toBeNull();
+  expect(beforeDetail.querySelector('app-icon[name="check"]')).toBeNull();
+
+  // Simulate background Workshop scan finishing and finding mod 123.
+  state.modScanSnapshot = { scanId: 2, root: "/mods", status: "complete", mods: [{ id: "123", name: "CF" }] };
+  state.localMods = [{ id: "123", name: "CF", scanStatus: "complete" }];
+  state.localModsSet = new Set(["123"]);
+  renderServers();
+
+  const afterDetail = document.getElementById("detail-test-server");
+  expect(afterDetail).not.toBeNull();
+  expect(afterDetail.querySelector(".mod-pill.installed")).not.toBeNull();
+  expect(afterDetail.querySelector(".mod-pill.missing")).toBeNull();
+  expect(afterDetail.querySelector('button[aria-label="Subscribe and Download"]')).toBeNull();
+  expect(afterDetail.querySelector('app-icon[name="check"]')).not.toBeNull();
+});

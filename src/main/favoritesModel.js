@@ -1,10 +1,9 @@
-const { isValidIpOrHost, isValidPort, isValidActivityId } = require("./validation");
+const { canonicalHost: normalizeHost, isValidIpOrHost, isValidPort, isValidActivityId } = require("./validation");
 const { randomUUID } = require("node:crypto");
 
 function canonicalHost(value) {
   if (typeof value !== "string" || !isValidIpOrHost(value.trim())) throw new Error("Enter a valid IP address or hostname");
-  const host = value.trim().toLowerCase();
-  return host.includes(":") ? new URL(`http://[${host}]/`).hostname.slice(1, -1) : host;
+  return normalizeHost(value);
 }
 function portNumber(value) {
   if (!["number", "string"].includes(typeof value) || !isValidPort(value)) throw new Error("Port must be a whole number from 1 to 65535");

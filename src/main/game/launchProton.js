@@ -3,40 +3,12 @@ const path = require("node:path");
 const os = require("node:os");
 const { existsAsync } = require("../fileUtils");
 const { configureDxvk } = require("./configDxvk");
-const { buildEnvironment, parseLaunchTokens, LAUNCH_ENV_ASSIGNMENT } = require("./prepareEnv");
+const { buildEnvironment } = require("./prepareEnv");
 const { spawnWithLaunchLock } = require("./processExit");
+const { protonCommand } = require("./launchWrappers");
 const steamPaths = require("../steamPaths");
 
 let cachedProtonVersions = null;
-
-const ALLOWED_LAUNCH_WRAPPERS = new Set([
-  "gamemoderun",
-  "mangohud",
-  "gamescope",
-  "prime-run",
-  "taskset",
-  "nice",
-  "obs-gamecapture",
-]);
-
-const BLOCKED_LAUNCH_ENV_KEYS = new Set([
-  "PATH",
-  "IFS",
-  "BASH_ENV",
-  "ENV",
-  "NODE_OPTIONS",
-  "ELECTRON_RUN_AS_NODE",
-  "PYTHONPATH",
-  "PERL5OPT",
-  "RUBYOPT",
-  "__proto__",
-  "constructor",
-  "prototype",
-]);
-
-function isBlockedLaunchEnvKey(key) {
-  return /^LD_/i.test(key) || BLOCKED_LAUNCH_ENV_KEYS.has(key);
-}
 
 async function scanProtonVersions(refresh = false) {
   if (refresh) cachedProtonVersions = null;
@@ -149,9 +121,6 @@ async function launchViaProton(args, settings, handleGameExit, assertCurrent = (
     );
   }
 
-  console.log(`Launching DayZ via custom Proton: ${settings.protonPath}`);
-
-
   if (!(await existsAsync(settings.protonPath))) {
     throw new Error(`Proton executable not found at: ${settings.protonPath}`);
   }
@@ -194,73 +163,8 @@ async function launchViaProton(args, settings, handleGameExit, assertCurrent = (
   const env = await buildEnvironment(settings, compatDataPath);
   configureDxvk(settings, env);
 
-  const prefix = [];
-  const launchParamsStr = settings.launchParams || "";
-  const hasGameMode = /\bgamemoderun\b/.test(launchParamsStr);
-  const hasMangoHud = /\bmangohud\b/.test(launchParamsStr);
-
-  if (settings.enableGameMode && !hasGameMode) {
-    prefix.push("gamemoderun");
-  }
-  if (settings.mangoHudEnabled && !hasMangoHud) {
-    prefix.push("mangohud");
-  }
-
-  const protonArgs = ["waitforexitandrun", dayzExe, ...args];
-  const launchArgs = [...prefix, settings.protonPath, ...protonArgs];
-  let commandLine = launchArgs;
-
-  if (settings.launchParams && settings.launchParams.includes("%command%")) {
-    // Parse custom launch parameters with %command% replacement
-    const parsedParams = parseLaunchTokens(settings.launchParams);
-
-    const execArgs = [];
-    let seenCommand = false;
-    for (const token of parsedParams) {
-      if (token === "%command%") {
-        execArgs.push(...launchArgs);
-        seenCommand = true;
-      } else if (token.includes("%command%")) {
-        const quotedLaunchArgs = launchArgs
-          .map((a) => `"${String(a).replace(/"/g, "")}"`)
-          .join(" ");
-        const expandedToken = token.replace("%command%", () => quotedLaunchArgs);
-        execArgs.push(...parseLaunchTokens(expandedToken));
-        seenCommand = true;
-      } else {
-        if (seenCommand && launchArgs.includes(token)) {
-          continue;
-        }
-        execArgs.push(token);
-      }
-    }
-
-    while (execArgs.length > 0 && LAUNCH_ENV_ASSIGNMENT.test(execArgs[0])) {
-      const match = execArgs[0].match(LAUNCH_ENV_ASSIGNMENT);
-      if (isBlockedLaunchEnvKey(match[1])) {
-        throw new Error(`Disallowed launch environment variable: ${match[1]}`);
-      }
-      env[match[1]] = match[2];
-      execArgs.shift();
-    }
-
-    if (execArgs.length === 0) {
-      execArgs.push(...launchArgs);
-    }
-
-    const wrapperCommand = execArgs[0];
-    if (
-      wrapperCommand !== settings.protonPath &&
-      !ALLOWED_LAUNCH_WRAPPERS.has(path.basename(wrapperCommand))
-    ) {
-      throw new Error(`Disallowed launch wrapper command: ${wrapperCommand}`);
-    }
-
-    console.log("Executing via spawn with %command% expansion");
-    commandLine = execArgs;
-  } else {
-    console.log(`Executing: ${launchArgs.join(" ")}`);
-  }
+  const commandLine = await protonCommand(settings, env, ["waitforexitandrun", dayzExe, ...args]);
+  console.log("Starting DayZ with custom Proton");
 
   return spawnWithLaunchLock({
     command: commandLine[0],

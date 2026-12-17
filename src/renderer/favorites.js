@@ -4,6 +4,7 @@ import { connectToServer } from "./serverBrowser/serverBrowserTable.js";
 import { favoriteKey, formatAddress } from "./favoriteIdentity.js";
 import { selectFavorites, fresh } from "./favorites/favoritesModel.js";
 import { createFavoritesView } from "./favorites/favoritesView.js";
+import { expireVerifiedMods } from "./serverMods.js";
 import { openFavoriteEditor } from "./favorites/favoriteEditor.js";
 import { openFavoriteGroups } from "./favorites/favoriteGroups.js";
 
@@ -15,6 +16,7 @@ let batchId = null; let sequence = 0; let groupsSignature = ""; let historyError
 let browserReference = null; let browserRevision = -1; let browserMap = new Map();
 const subscriptions = [];
 const filters = { search: "", group: "all", sort: "saved" };
+const modFields = ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed", "modsVerifiedAt"];
 const api = () => window.api.favorites;
 const fail = (error) => showToast(error.message || "Favorites request failed", "var(--accent-red)", "alert");
 const historyEnabled = () => state.settings?.enableHistory !== false && state.settings?.showHistoryTab !== false;
@@ -44,8 +46,10 @@ function resolveServer(entry) {
     if (metadataKnown && browser[field] !== undefined) runtime[field] = browser[field];
     else delete runtime[field];
   }
-  if (!runtime.hasQueriedMods && metadataKnown && browser.hasQueriedMods) {
-    for (const field of ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed"]) runtime[field] = browser[field];
+  expireVerifiedMods(runtime);
+  if (metadataKnown && browser.hasQueriedMods && !expireVerifiedMods(browser) &&
+      (!runtime.hasQueriedMods || browser.modsVerifiedAt > (runtime.modsVerifiedAt ?? 0))) {
+    for (const field of modFields) runtime[field] = browser[field];
   }
   if (observation) Object.assign(runtime, { realPing: currentObservation?.ping, players: observation.players, maxPlayers: observation.capacity });
   return runtime;
@@ -200,7 +204,7 @@ export async function initFavorites() {
     const entry = current.entries.find((item) => favoriteKey(item.ip, item.port) === favoriteKey(source.ip, source.port));
     if (!entry) return;
     const runtime = resolveServer(entry);
-    if (source !== runtime) for (const field of ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed"]) runtime[field] = source[field];
+    if (source !== runtime) for (const field of modFields) runtime[field] = source[field];
     view.refreshDetail(entry.id); scheduleRender();
   };
   document.addEventListener("dzlinux:server-mods-updated", updateMods);

@@ -71,8 +71,8 @@ process.on("message", async (msg) => {
         return;
       }
       await client.workshop.subscribe(bigId);
-      await client.workshop.download(bigId, true);
-      safeSend({ id, result: true });
+      const queued = client.workshop.download(bigId, true);
+      safeSend({ id, result: queued });
     } else if (type === "unsubscribeMod") {
       const bigId = safeBigInt(payload);
       if (!bigId) {

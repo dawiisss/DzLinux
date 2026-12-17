@@ -60,7 +60,7 @@ function conditionMatch(entry, observation, runtime = {}, finalCheck = false) {
 }
 
 // Pure transition: persist the returned state before delivering an alert.
-function evaluate(entry, observation, previous = {}, now = Date.now(), intervalMs = 10000, monitoringSession = null) {
+function evaluate(entry, observation, previous = {}, now = Date.now(), intervalMs = 10000, monitoringSession = null, sessionStartedAt = null) {
   const runtime = { ...previous };
   // The monitor tracks interruptions separately from the duration of a large
   // query cycle. Keep time-based behavior for callers without session context.
@@ -91,8 +91,12 @@ function evaluate(entry, observation, previous = {}, now = Date.now(), intervalM
     patch.pendingEpisode = false;
   } else if (match && !entry.episodeLatched) patch.pendingEpisode = true;
   const pending = patch.pendingEpisode ?? entry.pendingEpisode;
-  const candidate = entry.condition.type === "server-back-online" ? pending : match && !entry.episodeLatched;
-  const cooldownReady = !entry.lastAlertAt || now - entry.lastAlertAt >= entry.cooldownSeconds * 1000;
+  const repeatsWhileMet = entry.alertPolicy === "repeat" && entry.condition.type !== "server-back-online";
+  const candidate = entry.condition.type === "server-back-online"
+    ? pending
+    : match && (repeatsWhileMet || !entry.episodeLatched);
+  const priorSessionAlert = sessionStartedAt !== null && entry.lastAlertAt !== null && entry.lastAlertAt < sessionStartedAt;
+  const cooldownReady = !entry.lastAlertAt || priorSessionAlert || now - entry.lastAlertAt >= entry.cooldownSeconds * 1000;
   const alert = Boolean(candidate && cooldownReady);
   if (alert) {
     Object.assign(patch, { episodeLatched: true, pendingEpisode: false, lastAlertAt: now });

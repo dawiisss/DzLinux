@@ -17,3 +17,13 @@ overrides:
   "minimatch@>=7 <11.0.10": "^11.0.10"
   "gamedig@5.3.3>fast-xml-parser": "^5.12.0"
   http-cache-semantics: "^4.2.1"
+
+# DzLinux ships Linux packages. Squirrel is an optional Windows-only builder.
+packageExtensions:
+  app-builder-lib@26:
+    peerDependenciesMeta:
+      electron-builder-squirrel-windows:
+        optional: true
+
+patchedDependencies:
+  gamedig@5.3.3: patches/gamedig@5.3.3.patch

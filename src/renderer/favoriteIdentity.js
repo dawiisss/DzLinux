@@ -1,11 +1,11 @@
 import { isValidIpOrHost, isValidPort } from "./utils.js";
 
 export function canonicalHost(input) {
-  const raw = typeof input === "string" ? input.trim().toLowerCase() : "";
+  const raw = typeof input === "string" ? input.trim() : "";
   const host =
     raw.startsWith("[") && raw.endsWith("]") ? raw.slice(1, -1) : raw;
   if (!isValidIpOrHost(host)) throw new Error("Enter a valid IP address or hostname");
-  if (!host.includes(":")) return host;
+  if (!host.includes(":")) return host.toLowerCase();
   const zoneIdx = host.indexOf("%");
   const addr = zoneIdx === -1 ? host : host.slice(0, zoneIdx);
   const zone = zoneIdx === -1 ? "" : host.slice(zoneIdx);

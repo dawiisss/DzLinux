@@ -104,9 +104,15 @@ async function importLegacy(now) {
   let entries = [];
   try {
     const settings = JSON.parse(await fs.promises.readFile(path.join(userDataPath, "settings.json"), "utf8"));
-    if (Array.isArray(settings.history)) entries = settings.history;
+    if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
+      throw new Error("Legacy settings have an invalid format");
+    }
+    if (settings.history !== undefined && !Array.isArray(settings.history)) {
+      throw new Error("Legacy history has an invalid format");
+    }
+    entries = settings.history || [];
   } catch (error) {
-    if (error.code !== "ENOENT") console.warn("Could not import legacy history:", error.message);
+    if (error.code !== "ENOENT") throw error;
   }
   return normalizeStore({
     records: entries.map((entry) => {

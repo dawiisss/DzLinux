@@ -83,16 +83,17 @@ jobs:
             echo "Expected release archive not found: $ARCHIVE" >&2
             exit 1
           fi
-          git fetch origin main --depth=10
-          git checkout -B main origin/main
-          node build/sync-versions.js "$ARCHIVE" --version "$VERSION"
-          if git diff --quiet -- build/PKGBUILD build/com.dawiisss.dzlinux.yml; then
-            echo "Build manifests already up to date."
-            exit 0
-          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add build/PKGBUILD build/com.dawiisss.dzlinux.yml
-          HUSKY=0 git commit -m "chore: pin release checksums for v${VERSION}"
-          git pull --rebase origin main
-          git push origin main
+          for attempt in 1 2 3; do
+            git fetch --depth=10 origin +refs/heads/main:refs/remotes/origin/main
+            git checkout -B main origin/main
+            node build/sync-versions.js "$ARCHIVE" --version "$VERSION"
+            if git diff --quiet -- build/PKGBUILD build/com.dawiisss.dzlinux.yml; then
+              exit 0
+            fi
+            git add build/PKGBUILD build/com.dawiisss.dzlinux.yml
+            HUSKY=0 git commit -m "chore: pin release checksums for v${VERSION}"
+            if git push origin main; then exit 0; fi
+          done
+          exit 1

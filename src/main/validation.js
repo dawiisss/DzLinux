@@ -36,18 +36,10 @@ function isValidPort(value) {
 }
 
 function canonicalHost(host) {
-  const normalized = String(host || "").trim().toLowerCase().replace(/^\[|\]$/g, "");
-  if (!normalized || normalized.includes("%") || !isValidIpOrHost(normalized)) {
-    return normalized;
-  }
-  if (normalized.includes(":")) {
-    try {
-      return new URL(`http://[${normalized}]/`).hostname.slice(1, -1);
-    } catch {
-      return normalized;
-    }
-  }
-  return normalized;
+  const raw = String(host || "").trim().replace(/^\[|\]$/g, "");
+  if (!net.isIPv6(raw)) return raw.toLowerCase();
+  const [address, zone] = raw.split("%");
+  return new URL(`http://[${address}]/`).hostname.slice(1, -1) + (zone ? "%" + zone : "");
 }
 
 const FORBIDDEN_MOD_DIR_EXACT = new Set([

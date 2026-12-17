@@ -82,7 +82,7 @@ function registerServerHandlers() {
       port,
       queryPort,
     );
-    return result ? result.mods : null;
+    return result ? { mods: result.mods, modded: result.modded, modsVerifiedAt: result.timestamp } : null;
   });
   ipcMain.handle("ping-server", async (event, ip, port, queryPort, requestId) => {
     if (

@@ -76,7 +76,7 @@ describe("steamworksWorker message handlers", () => {
       },
       workshop: {
         subscribe: jest.fn(() => Promise.resolve()),
-        download: jest.fn(() => Promise.resolve()),
+        download: jest.fn(() => true),
         unsubscribe: jest.fn(() => Promise.resolve()),
         state: jest.fn(() => 8),
         downloadInfo: jest.fn(() => ({ current: 50n, total: 100n })),
@@ -141,6 +141,12 @@ describe("steamworksWorker message handlers", () => {
       id: "3",
       result: true,
     });
+  });
+
+  test("forwards Steam's refusal to queue a download after subscribing", async () => {
+    mockClient.workshop.download.mockReturnValueOnce(false);
+    await messageHandler({ id: "refused", type: "subscribeMod", payload: "123456" });
+    expect(processSendMock).toHaveBeenCalledWith({ id: "refused", result: false });
   });
 
   test("handles unsubscribeMod", async () => {

@@ -327,6 +327,7 @@ describe("serverQuery", () => {
     });
 
     const onlineState = {
+      connect: "192.0.2.1:2302",
       ping: 42,
       players: [{ name: "p1" }],
       maxplayers: 60,
@@ -344,8 +345,8 @@ describe("serverQuery", () => {
       return { serverQuery, mockGameDig };
     }
 
-    function seedCacheFile(entries) {
-      fs.writeFileSync(
+    async function seedCacheFile(entries) {
+      await fs.promises.writeFile(
         path.join(tmpDir, "query_port_cache.json"),
         JSON.stringify({ timestamp: Date.now(), entries }),
       );
@@ -354,6 +355,122 @@ describe("serverQuery", () => {
     function triedPorts(mockGameDig) {
       return mockGameDig.GameDig.query.mock.calls.map((call) => call[0].port);
     }
+
+    test("discards conflicting or unconfirmed ports before accepting and caching a server's mods", async () => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      await seedCacheFile({ "1.2.3.4:2402": { port: 27015, timestamp: Date.now() } });
+      mockGameDig.GameDig.query.mockImplementation(async ({ port }) => {
+        if (port === 2402) throw new Error("offline");
+        const advertised = port === 2404 ? 2402 : port === 2403 ? undefined : port;
+        return { ...onlineState, connect: `1.2.3.4:${advertised ?? port}`,
+          raw: { gamePort: advertised, dayzMods: [{ workshopId: String(port), title: "Test mod" }] } };
+      });
+      const result = await serverQuery.queryServerGameDig("1.2.3.4", 2402, 2302, undefined, { requireMods: true });
+      expect(triedPorts(mockGameDig)).toEqual([2302, 27015, 2402, 2403, 2404]);
+      expect(result).toMatchObject({ queryPort: 2404, mods: [{ id: "2404", name: "Test mod" }] });
+      await serverQuery.getCacheWriteQueue();
+      const cache = JSON.parse(await fs.promises.readFile(path.join(tmpDir, "query_port_cache.json"), "utf8"));
+      expect(cache.entries["1.2.3.4:2402"].port).toBe(2404);
+    });
+
+    test("matchesGamePort honors saved endpoint advertisedGamePort while keeping discovered endpoints checked against public port", () => {
+      const { matchesGamePort } = require("../../src/shared/queryPort");
+      const mapping = { queryPort: 27017, advertisedGamePort: 2302 };
+      expect(matchesGamePort({ raw: { gamePort: 2302 }, connect: "1.2.3.4:2302" }, 2402, 27017, 27017, mapping)).toBe(true);
+      expect(matchesGamePort({ raw: { gamePort: 9999 }, connect: "1.2.3.4:9999" }, 2402, 27017, 27017, mapping)).toBe(false);
+      expect(matchesGamePort({ raw: { gamePort: 2302 }, connect: "1.2.3.4:2302" }, 2402, 2403, 27017, mapping)).toBe(false);
+      expect(matchesGamePort({ raw: { gamePort: 2402 }, connect: "1.2.3.4:2402" }, 2402, 2403, 27017, mapping)).toBe(true);
+    });
+
+    test("a local forwarding rule survives query cache rewrites and applies only to its server", async () => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      await fs.promises.writeFile(path.join(tmpDir, "custom_servers.json"), JSON.stringify([
+        { ip: "1.2.3.4", port: 2402, queryPort: 27017, advertisedGamePort: 2302 },
+      ]));
+      mockGameDig.GameDig.query.mockResolvedValue({
+        ...onlineState,
+        connect: "1.2.3.4:2302",
+        raw: { gamePort: 2302, dayzMods: [{ workshopId: "42", title: "Forwarded Mod" }] },
+      });
+      const result = await serverQuery.queryServerGameDig("1.2.3.4", 2402, 27017, undefined, { requireMods: true });
+      expect(triedPorts(mockGameDig)).toEqual([27017]);
+      expect(result).toMatchObject({ queryPort: 27017, mods: [{ id: "42", name: "Forwarded Mod" }] });
+      await serverQuery.getCacheWriteQueue();
+      const cache = JSON.parse(await fs.promises.readFile(path.join(tmpDir, "query_port_cache.json"), "utf8"));
+      expect(cache.entries["1.2.3.4:2402"]).not.toHaveProperty("advertisedGamePort");
+      expect(await serverQuery.pingServer("1.2.3.4", 2502, 27017)).toBeNull();
+      const reloaded = loadFreshServerQuery();
+      reloaded.mockGameDig.GameDig.query.mockResolvedValue({ ...onlineState, raw: { gamePort: 2302 } });
+      expect(await reloaded.serverQuery.pingServer("1.2.3.4", 2402)).toMatchObject({ queryPort: 27017 });
+    });
+
+    test("exhausting discovery does not turn a mismatch into a forwarding rule", async () => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      mockGameDig.GameDig.query.mockImplementation(async ({ port }) => {
+        if (port === 27017) {
+          return {
+            ...onlineState,
+            connect: "1.2.3.4:2302",
+            raw: { gamePort: 2302, dayzMods: [{ workshopId: "1559212036", title: "CF" }] },
+          };
+        }
+        throw new Error("offline");
+      });
+
+      const result = await serverQuery.queryServerGameDig("1.2.3.4", 2402, 27017, undefined, { requireMods: true });
+      expect(triedPorts(mockGameDig)).toEqual([27017, 2402, 2403, 2404, 2405, 27016]);
+      expect(result).toBeNull();
+      mockGameDig.GameDig.query.mockClear();
+      const pingResult = await serverQuery.pingServer("1.2.3.4", 2402, 27017);
+      expect(triedPorts(mockGameDig)).toEqual([27017]);
+      expect(pingResult).toBeNull();
+    });
+
+    test.each([false, true])("a browser ping cannot redirect Connect to a neighbor (legacy cache %s)", async seeded => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      if (seeded) await seedCacheFile({
+        "192.0.2.12:2402": { port: 27017, advertisedGamePort: 2302, timestamp: Date.now() },
+      });
+      mockGameDig.GameDig.query.mockImplementation(async ({ port }) => {
+        if (port === 27017) return { ...onlineState, raw: { gamePort: 2302, dayzMods: [{ workshopId: "111" }] } };
+        if (port === 2404) return { ...onlineState, raw: { gamePort: 2402, dayzMods: [{ workshopId: "222" }] } };
+        throw new Error("offline");
+      });
+      expect(await serverQuery.pingServer("192.0.2.12", 2402, 27017)).toBeNull();
+      const result = await serverQuery.queryServerGameDig("192.0.2.12", 2402, 27017, undefined, { requireMods: true });
+      expect(result).toMatchObject({ queryPort: 2404, mods: [{ id: "222" }] });
+      await serverQuery.getCacheWriteQueue();
+      const cache = JSON.parse(await fs.promises.readFile(path.join(tmpDir, "query_port_cache.json"), "utf8"));
+      expect(cache.entries["192.0.2.12:2402"]).toEqual({ port: 2404, timestamp: expect.any(Number) });
+    });
+
+    test("canonicalizes legacy cache keys and picks the newest valid duplicate", async () => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      const now = Date.now();
+      await seedCacheFile({
+        broken: null,
+        "EXAMPLE.ORG:02402": { port: 28888, timestamp: now },
+        "example.org:2402": { port: 28889, timestamp: now - 1 },
+        "[0:0:0:0:0:0:0:1]:2402": { port: 28890, timestamp: now },
+      });
+      mockGameDig.GameDig.query.mockResolvedValue({ ...onlineState, raw: { gamePort: 2402 } });
+      await serverQuery.pingServer("EXAMPLE.ORG", 2402);
+      await serverQuery.pingServer("::1", 2402);
+      expect(triedPorts(mockGameDig)).toEqual([28888, 28890]);
+    });
+
+    test.each([
+      ["::ffff:127.0.0.1", "127.0.0.1"],
+      ["0:0:0:0:0:FFFF:c000:0201", "192.0.2.1"],
+      ["::1", "::1"],
+      ["fe80::1%MyNic", "fe80::1%MyNic"],
+    ])("queries %s over the appropriate IP transport", async (input, host) => {
+      const { serverQuery, mockGameDig } = loadFreshServerQuery();
+      mockGameDig.GameDig.query.mockResolvedValue(onlineState);
+      await serverQuery.pingServer(input, 2302, 2303);
+      expect(mockGameDig.GameDig.query).toHaveBeenCalledWith(expect.objectContaining({ host }));
+      await serverQuery.getCacheWriteQueue();
+    });
 
     test("status sweeps omit expensive details and retain the reported population", async () => {
       const { serverQuery, mockGameDig } = loadFreshServerQuery();
@@ -375,7 +492,7 @@ describe("serverQuery", () => {
 
     test("sweeps prefer a recovered cached port over a stale hosted port", async () => {
       const { serverQuery, mockGameDig } = loadFreshServerQuery();
-      seedCacheFile({ "1.2.3.4:2302": { port: 27015, timestamp: Date.now() } });
+      await seedCacheFile({ "1.2.3.4:2302": { port: 27015, timestamp: Date.now() } });
       mockGameDig.GameDig.query.mockResolvedValue(onlineState);
       await serverQuery.pingServer("1.2.3.4", 2302, 2303);
       expect(triedPorts(mockGameDig)).toEqual([27015]);
@@ -408,7 +525,7 @@ describe("serverQuery", () => {
 
     test("tries CDN and cached ports before scanning fallbacks", async () => {
       const { serverQuery, mockGameDig } = loadFreshServerQuery();
-      seedCacheFile({
+      await seedCacheFile({
         "1.2.3.4:2302": { port: 27015, timestamp: Date.now() },
       });
       mockGameDig.GameDig.query.mockRejectedValue(new Error("timeout"));
@@ -448,7 +565,7 @@ describe("serverQuery", () => {
 
     test("evicts a stale cached port and scans fallbacks in the same call", async () => {
       const { serverQuery, mockGameDig } = loadFreshServerQuery();
-      seedCacheFile({
+      await seedCacheFile({
         "4.4.4.4:2302": { port: 27015, timestamp: Date.now() },
       });
       mockGameDig.GameDig.query.mockRejectedValue(new Error("timeout"));
@@ -561,12 +678,12 @@ describe("serverQuery", () => {
       const { serverQuery, mockGameDig } = loadFreshServerQuery();
       const entries = {};
       for (let i = 0; i < 5000; i++) {
-        entries[`s${String(i).padStart(5, "0")}:2302`] = {
+        entries[`s${String(i).padStart(5, "0")}.example:2302`] = {
           port: 27015,
           timestamp: Date.now(),
         };
       }
-      seedCacheFile(entries);
+      await seedCacheFile(entries);
       mockGameDig.GameDig.query.mockResolvedValue(onlineState);
 
       await serverQuery.queryServerGameDig("newsrv", 2302);
@@ -576,8 +693,8 @@ describe("serverQuery", () => {
         fs.readFileSync(path.join(tmpDir, "query_port_cache.json"), "utf8"),
       );
       expect(Object.keys(written.entries)).toHaveLength(5000);
-      expect(written.entries["s00000:2302"]).toBeUndefined();
-      expect(written.entries["s04999:2302"]).toBeDefined();
+      expect(written.entries["s00000.example:2302"]).toBeUndefined();
+      expect(written.entries["s04999.example:2302"]).toBeDefined();
       expect(written.entries["newsrv:2302"].port).toBe(2302);
     });
 

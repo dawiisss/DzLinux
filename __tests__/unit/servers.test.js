@@ -119,6 +119,35 @@ describe("servers", () => {
   });
 
   describe("fetchDayZServers", () => {
+    test.each(["fresh", "rebuilt", "offline"])("applies the newest mod requirements to canonical addresses in a %s directory", async mode => {
+      const directory = "/tmp/dzlinux-test-data";
+      await _fs.promises.mkdir(directory, { recursive: true });
+      const write = (file, data) => _fs.promises.writeFile(_path.join(directory, file), JSON.stringify(data));
+      const servers = [
+        { ip: "DAYZ.example", port: "02302", mods: [{ id: "11", name: "Old" }] },
+        { ip: "dayz.example", port: 2302, mods: [{ id: "11", name: "Old" }] },
+        { ip: "dayz.example", port: 2402 },
+      ];
+      if (mode !== "rebuilt") await write("server_cache.json", {
+        schemaVersion: 2, timestamp: Date.now() - (mode === "fresh" ? 0 : 360000), servers,
+      });
+      await write("mods_metadata_cache.json", { entries: {
+        "DAYZ.example:02302": { timestamp: Date.now(), mods: [], modded: false },
+        "dayz.example:2302": { timestamp: Date.now() - 600, mods: [{ id: "11" }], modded: true },
+        "dayz.example:2402": { timestamp: Date.now(), mods: [{ id: "22", name: "Current" }], modded: true },
+      } });
+      jest.doMock("axios", () => ({ get: jest.fn(async url => {
+        if (mode === "offline") throw Object.assign(new Error("unavailable"), { response: { status: 403 } });
+        return { data: url.endsWith("hosted_servers.json") ? servers : [] };
+      }) }));
+      const result = await require("../../src/main/servers").fetchDayZServers();
+      expect(result.hostedAvailable).toBe(mode !== "offline");
+      expect(result.servers).toEqual([
+        expect.objectContaining({ ip: "dayz.example", port: 2302, mods: [], modded: false, hasQueriedMods: true }),
+        expect.objectContaining({ ip: "dayz.example", port: 2402, mods: [{ id: "22", name: "Current" }], modded: true, hasQueriedMods: true }),
+      ]);
+    });
+
     test.each([
       ["a null entry", [null], 0],
       ["a non-array string", "invalid favorites", 0],
@@ -422,6 +451,60 @@ describe("servers", () => {
       expect(result).toHaveLength(1);
       expect(result[0].ip).toBe("1.2.3.4");
       expect(result[0].verifiedCommunity).toBeUndefined();
+    });
+
+    test("an older refresh cannot overwrite a newer vanilla result for the same canonical address", async () => {
+      const pending = [];
+      const queryServerGameDig = jest.fn(() => new Promise(resolve => pending.push(resolve)));
+      jest.doMock("../../src/main/serverQuery", () => ({ queryServerGameDig }));
+      try {
+        const { refreshServerModCache } = require("../../src/main/servers");
+        const older = refreshServerModCache("EXAMPLE.ORG", "02402", 27017);
+        const newer = refreshServerModCache("example.org", 2402, 27017);
+        expect(queryServerGameDig.mock.calls[0][3].aborted).toBe(true);
+        pending[1]({ mods: [], modded: false });
+        const latest = await newer;
+        pending[0]({ mods: [{ id: "111", name: "Old" }], modded: true });
+        await expect(older).resolves.toBeNull();
+        const data = JSON.parse(await _fs.promises.readFile("/tmp/dzlinux-test-data/mods_metadata_cache.json", "utf8"));
+        expect(data.entries["example.org:2402"]).toMatchObject({ mods: [], modded: false, timestamp: latest.timestamp });
+      } finally { jest.dontMock("../../src/main/serverQuery"); }
+    });
+
+    test("projects modsVerifiedAt from cached mod metadata entries", async () => {
+      const directory = "/tmp/dzlinux-test-data";
+      const verifiedAt = Date.now() - 5000;
+      await _fs.promises.mkdir(directory, { recursive: true });
+      await _fs.promises.writeFile(
+        _path.join(directory, "settings.json"),
+        JSON.stringify({ favorites: [], modDirectory: "/workshop", enableTrustScore: false }),
+      );
+      await _fs.promises.writeFile(
+        _path.join(directory, "server_cache.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          timestamp: Date.now(),
+          servers: [{ ip: "1.2.3.4", port: 2302, name: "Cached Server", customList: true }],
+        }),
+      );
+      await _fs.promises.writeFile(
+        _path.join(directory, "mods_metadata_cache.json"),
+        JSON.stringify({
+          timestamp: verifiedAt,
+          entries: {
+            "1.2.3.4:2302": { timestamp: verifiedAt, mods: [], modded: false },
+          },
+        }),
+      );
+
+      const servers = require("../../src/main/servers");
+      const { servers: result } = await servers.fetchDayZServers(1);
+      expect(result[0]).toMatchObject({
+        ip: "1.2.3.4",
+        mods: [],
+        hasQueriedMods: true,
+        modsVerifiedAt: verifiedAt,
+      });
     });
   });
 });

@@ -2,7 +2,7 @@ const { randomUUID } = require("node:crypto");
 const { EventEmitter } = require("node:events");
 const repository = require("./watchlist");
 const { sanitizeConfig, eligible, conditionMatch, evaluate, describeCondition } = require("./watchlistModel");
-const { WatchlistAutoJoin } = require("./watchlistAutoJoin");
+const { WatchlistAutoJoin, OFFER_TTL_MS } = require("./watchlistAutoJoin");
 const { createQueryLimiter } = require("./queryLimiter");
 
 function createMonitor({ repo = repository, query = (ip, port, queryPort, signal) => require("./serverQuery").pingServer(ip, port, queryPort, signal, true), now = Date.now } = {}) {
@@ -22,6 +22,7 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
   let queuedCycle = null;
   let generation = 0;
   let monitoringSession = 0;
+  let sessionStartedAt = null;
   let revision = 0;
   let stopped = false;
   let sleeping = false;
@@ -112,7 +113,7 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
     if (!observation || epoch !== generation) return null;
     const current = entries.find((item) => item.id === entry.id);
     if (!current || current.configRevision !== entry.configRevision || !eligible(current, now())) return null;
-    const transition = evaluate(current, observation, runtimes.get(entry.id), now(), interval(), monitoringSession);
+    const transition = evaluate(current, observation, runtimes.get(entry.id), now(), interval(), monitoringSession, sessionStartedAt);
     const patch = transition.patch;
     if (observation.queryPort && observation.queryPort !== current.queryPort) patch.queryPort = observation.queryPort;
     const changed = Object.keys(patch).some((key) => patch[key] !== current[key]);
@@ -126,16 +127,20 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
       });
       await load();
     }
-    if (epoch !== generation || !entries.some((e) => e.id === entry.id && e.configRevision === committed.configRevision)) return null;
-    runtimes.set(entry.id, transition.runtime);
-    if (!transition.alert) return null;
-    return { eventId, watchId: entry.id, configRevision: committed.configRevision, autoJoin: committed.autoJoin, priority: committed.priority,
+    const latest = entries.find(item => item.id === entry.id);
+    if (!enabled() || latest?.configRevision !== committed.configRevision) return null;
+    if (epoch === generation) runtimes.set(entry.id, transition.runtime);
+    if (!transition.alert || latest.lastEventId !== eventId) return null;
+    const alert = { eventId, watchId: entry.id, configRevision: committed.configRevision, autoJoin: committed.autoJoin, priority: committed.priority,
       condition: describeCondition(committed.condition), server: { ip: committed.ip, port: committed.port, queryPort: observation.queryPort, name: observation.name, map: observation.map } };
+    events.emit("alert", alert);
+    return alert;
   }
   async function run(manual) {
     await load();
     if (!enabled()) return { checked: 0, unreachable: 0 };
     const epoch = generation;
+    const session = monitoringSession;
     const ordered = entries.filter((entry) => manual || eligible(entry, now()))
       .sort((a, b) => Number(b.autoJoin) - Number(a.autoJoin) || a.priority - b.priority || a.id.localeCompare(b.id));
     const groups = new Map();
@@ -162,11 +167,16 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
         try { const alert = await processResult(entry, observation, epoch); if (alert) alerts.push(alert); }
         catch (failure) { if (epoch === generation) { error = failure.message; console.error("Watchlist update:", failure); } }
       }
-      if (epoch !== generation) break;
-      const offer = auto.select(alerts);
+      // Unrelated edits invalidate the batch, but only a continuous monitoring
+      // session may turn an already committed alert into a new countdown.
+      const offer = session === monitoringSession && auto.select(alerts.filter(alert => {
+        const checkedAt = observations.get(alert.watchId)?.completedAt;
+        const age = now() - checkedAt;
+        return age >= 0 && age < OFFER_TTL_MS && validOffer(alert);
+      }));
       publish();
-      for (const alert of alerts) events.emit("alert", alert);
       if (offer) events.emit("offer", clone(offer));
+      if (epoch !== generation) break;
     }
     if (epoch === generation) lastCheckedAt = now();
     return { checked, unreachable };
@@ -209,6 +219,8 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
       await repo.update(id, (entry) => {
         if (entry.configRevision !== expectedRevision) throw new Error("This watch changed. Reopen it to edit the latest version.");
         if (config.condition && JSON.stringify(config.condition) !== JSON.stringify(entry.condition)) {
+          entry.episodeLatched = false; entry.pendingEpisode = false; entry.lastAlertAt = null;
+        } else if (config.alertPolicy && config.alertPolicy !== entry.alertPolicy) {
           entry.episodeLatched = false; entry.pendingEpisode = false;
         }
         Object.assign(entry, config);
@@ -220,7 +232,16 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
       if (action === "snooze" && value !== 900) throw new Error("Invalid snooze duration");
       await repo.update(id, (entry) => {
         entry.configRevision++;
-        if (action === "setEnabled") { entry.enabled = value; entry.pausedReason = value ? null : "user"; entry.snoozedUntil = null; }
+        if (action === "setEnabled") {
+          entry.enabled = value;
+          entry.pausedReason = value ? null : "user";
+          entry.snoozedUntil = null;
+          if (value) {
+            entry.episodeLatched = false;
+            entry.pendingEpisode = false;
+            entry.lastAlertAt = null;
+          }
+        }
         if (action === "snooze") {
           if (!entry.enabled && entry.pausedReason === "user") throw new Error("Resume this watch before snoozing");
           if (entry.pausedReason === "alerted") Object.assign(entry, { enabled: true, pausedReason: null, episodeLatched: false, pendingEpisode: false, lastAlertAt: null });
@@ -249,6 +270,7 @@ function createMonitor({ repo = repository, query = (ip, port, queryPort, signal
     const keys = ["enableWatchlist", "showWatchlistTab", "watchlistRefreshEnabled", "watchlistRefreshTime"];
     if (keys.every((key) => settings[key] === nextSettings[key])) return;
     settings = { ...nextSettings };
+    if (sessionStartedAt === null) sessionStartedAt = now();
     stopped = false;
     invalidate();
     await load();

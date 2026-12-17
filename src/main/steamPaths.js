@@ -3,20 +3,24 @@ const path = require("node:path");
 const os = require("node:os");
 const { existsAsync } = require("./fileUtils");
 
+function getFlatpakSteamDir() {
+  return path.join(
+    os.homedir(),
+    ".var",
+    "app",
+    "com.valvesoftware.Steam",
+    ".local",
+    "share",
+    "Steam",
+  );
+}
+
 function getSteamDirCandidates() {
   const home = os.homedir();
   return [
     path.join(home, ".steam", "steam"),
     path.join(home, ".local", "share", "Steam"),
-    path.join(
-      home,
-      ".var",
-      "app",
-      "com.valvesoftware.Steam",
-      ".local",
-      "share",
-      "Steam",
-    ),
+    getFlatpakSteamDir(),
   ];
 }
 
@@ -36,9 +40,44 @@ async function getSteamInstallPathAsync() {
   return path.join(os.homedir(), ".local", "share", "Steam");
 }
 
+async function usesFlatpakSteam(modDirectory) {
+  const rawFlatpakRoot = getFlatpakSteamDir();
+  const flatpakRoot = await fs.promises.realpath(rawFlatpakRoot).catch(() => null);
+  if (!flatpakRoot) return false;
+  const roots = new Set();
+  for (const candidate of getSteamDirCandidates()) {
+    const root = await fs.promises.realpath(candidate).catch(() => null);
+    if (root) roots.add(root);
+  }
+  const isFlatpak = root => root === flatpakRoot || root.startsWith(flatpakRoot + path.sep);
+  if ([...roots].every(isFlatpak)) return true;
+
+  // An empty Workshop, or one left behind after moving DayZ, is not enough
+  // to identify the right client. Prefer actual game ownership for mixed installs.
+  const actual = modDirectory && await fs.promises.realpath(modDirectory).catch(() => modDirectory);
+  const selected = extractSteamappsDir(actual);
+  const gameOwners = new Set();
+  const workshopOwners = new Set();
+  if (actual && isFlatpak(actual)) workshopOwners.add(true);
+  for (const root of roots) {
+    const flatpak = isFlatpak(root);
+    for (const library of await getSteamLibraryPathsAsync(root)) {
+      const steamapps = await fs.promises.realpath(path.join(library, "steamapps")).catch(() => null);
+      if (!steamapps) continue;
+      if (steamapps === selected) workshopOwners.add(flatpak);
+      if (await existsAsync(path.join(steamapps, "common", "DayZ", "DayZ_x64.exe"))) {
+        gameOwners.add(flatpak);
+      }
+    }
+  }
+  if (gameOwners.size === 1) return gameOwners.has(true);
+  if (workshopOwners.size === 1) return workshopOwners.has(true);
+  return isFlatpak(roots.values().next().value);
+}
+
 // Enumerate every configured library, with the install root as a fallback.
-async function getSteamLibraryPathsAsync() {
-  const steamPath = await getSteamInstallPathAsync();
+async function getSteamLibraryPathsAsync(steamRoot = null) {
+  const steamPath = steamRoot || await getSteamInstallPathAsync();
   const libraries = [];
   try {
     const content = await fs.promises.readFile(
@@ -123,12 +162,39 @@ async function getDayzLogsCandidatePathsAsync() {
   return roots.map(getDayzLogsPathForRoot);
 }
 
+async function getSteamGameProcessLogPathsAsync(modDirectory) {
+  const rawFlatpakRoot = getFlatpakSteamDir();
+  const preferFlatpak = await usesFlatpakSteam(modDirectory);
+  const candidates = getSteamDirCandidates();
+  const ordered = preferFlatpak
+    ? [rawFlatpakRoot, ...candidates.filter((dir) => dir !== rawFlatpakRoot)]
+    : [...candidates.filter((dir) => dir !== rawFlatpakRoot), rawFlatpakRoot];
+  const seenRoots = new Set();
+  const logPaths = [];
+  for (const dir of ordered) {
+    if (!await existsAsync(dir)) continue;
+    const real = await fs.promises.realpath(dir).catch(() => dir);
+    if (seenRoots.has(real)) continue;
+    seenRoots.add(real);
+    logPaths.push(path.join(dir, "logs", "gameprocess_log.txt"));
+  }
+  if (!logPaths.length) {
+    const defaultRoot = await getSteamInstallPathAsync();
+    logPaths.push(path.join(defaultRoot, "logs", "gameprocess_log.txt"));
+  }
+  return logPaths;
+}
+
 module.exports = {
+  getFlatpakSteamDir,
+  getSteamDirCandidates,
   getSteamInstallPathAsync,
+  usesFlatpakSteam,
   getSteamLibraryPathsAsync,
   findDayzWorkshopFolderAsync,
   findDayzSteamappsFolderAsync,
   getDayzLogsCandidatePathsAsync,
+  getSteamGameProcessLogPathsAsync,
   _clearCache: () => {
     cachedSteamInstallPath = null;
     cachedDayzWorkshopFolder = null;

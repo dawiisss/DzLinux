@@ -21,6 +21,41 @@ describe("steamDependencyResolver", () => {
   }
 
   describe("resolveDependencies", () => {
+    function page(id, contents) {
+      return `<a href="https://steamcommunity.com/workshop/filedetails/?id=999">Related</a>
+        <a id="SubscribeItemBtn" onclick="SubscribeItem( '${id}', '221100' );"></a>
+        <div id="rightContents">${contents}<div class="creatorsBlock"></div></div>`;
+    }
+
+    test("resolves Workshop requirements omitted by the size API and recognizes a confirmed leaf", async () => {
+      const api = setupMock();
+      api.post.mockImplementation(async (_url, form) => {
+        const id = new URLSearchParams(form).get("publishedfileids[0]");
+        return { data: { response: { publishedfiledetails: [{ result: 1, publishedfileid: id, file_size: "42" }] } } };
+      });
+      api.get = jest.fn(async (_url, { params }) => ({ data: page(params.id, params.id === "123"
+        ? '<div id="RequiredItems"><a href="https://steamcommunity.com/workshop/filedetails/?id=456"></a></div>' : "") }));
+      const resolver = require("../../src/main/steamDependencyResolver");
+      await expect(resolver.getModDownloadSizes(["123"])).resolves.toEqual([{ id: "123", sizeBytes: 42 }]);
+      expect(api.get).not.toHaveBeenCalled();
+      const tree = await resolver.resolveDependencies("123");
+      expect(tree.truncated).toBeUndefined();
+      expect(tree.children).toEqual([{ id: "456", name: "Mod 456", children: [] }]);
+      await resolver.resolveDependencies("123");
+      expect(api.get).toHaveBeenCalledTimes(2);
+    });
+
+    test("marks unrecognized and rate-limited requirements incomplete and respects Steam's retry delay", async () => {
+      const api = setupMock({ data: { response: { publishedfiledetails: [{ result: 1, publishedfileid: "123" }] } } });
+      api.get = jest.fn().mockResolvedValueOnce({ data: page("789", "") })
+        .mockRejectedValueOnce(Object.assign(new Error("Rate limited"), { response: { status: 429, headers: { "retry-after": "60" } } }));
+      const resolver = require("../../src/main/steamDependencyResolver");
+      for (let i = 0; i < 3; i++) {
+        await expect(resolver.resolveDependencies("123")).resolves.toMatchObject({ id: "123", truncated: true, children: [] });
+      }
+      expect(api.get).toHaveBeenCalledTimes(2);
+    });
+
     test("returns node with children from Steam API", async () => {
       setupMock({
         data: {

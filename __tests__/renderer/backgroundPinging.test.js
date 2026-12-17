@@ -7,6 +7,36 @@ const { state } = require("../../src/renderer/state.js");
 const { applyPingResult } = require("../../src/renderer/utils.js");
 const { startBackgroundPinging, refreshServers } = require("../../src/renderer/serverBrowser/serverBrowserRender.js");
 
+test("shows one canonical server before the Workshop scan finishes and refreshes its badges once", async () => {
+  const { refreshLocalModsCache } = require("../../src/renderer/modManager.js");
+  const render = jest.fn();
+  document.addEventListener("dzlinux:render-servers", render);
+  try {
+    document.body.innerHTML = "";
+    state.sort = { column: "name", direction: "asc" };
+    state.settings = { autoRefreshEnabled: false };
+    state.allServers = [];
+    state.localModsSet = new Set();
+    let finish;
+    refreshLocalModsCache.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const placeholder = { id: "fav", ip: "DAYZ.example", port: "02302", isFavoritePlaceholder: true };
+    const listed = { id: "listed", ip: "dayz.example", port: 2302, name: "Listed", realPing: 14 };
+    window.api = { servers: { fetch: jest.fn().mockResolvedValue({ hostedAvailable: true, servers: [placeholder, listed, placeholder] }) } };
+    await refreshServers();
+    expect(state.hostedListAvailable).toBe(true);
+    expect(state.allServers).toEqual([expect.objectContaining({ id: "listed", originalIndex: 0, isFavoritePlaceholder: false })]);
+    expect(state.serversByKey.get("dayz.example:2302")).toBe(state.allServers[0]);
+    expect(render).toHaveBeenCalledTimes(1);
+    state.localModsSet = new Set(["42"]);
+    finish({ status: "complete" });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(render).toHaveBeenCalledTimes(2);
+  } finally {
+    document.removeEventListener("dzlinux:render-servers", render);
+  }
+});
+
 test("an outage keeps visible servers and refresh time while continuing live pings", async () => {
   jest.useFakeTimers();
   try {
@@ -443,5 +473,93 @@ test("clicking Refresh preserves live A2S server names/metadata instead of rever
     maxPlayers: 100,
     realPing: 39,
     time: "15:00",
+  });
+});
+
+test("an expired vanilla result yields to current directory mods on a live server", async () => {
+  document.body.innerHTML = "";
+  state.settings = { autoRefreshEnabled: false };
+  state.sort = { column: "name", direction: "asc" };
+  const address = { id: "expired", name: "Test", ip: "192.0.2.41", port: 2402, realPing: 11 };
+  const model = {
+    ...address, mods: [], modded: false, hasQueriedMods: true, modQueryFailed: false,
+    modsVerifiedAt: Date.now() - 25 * 3600000,
+  };
+  state.allServers = [model];
+  state.serversByKey = new Map([["192.0.2.41:2402", model]]);
+  const mods = [{ id: "222", name: "Current" }];
+  window.api = { servers: { fetch: async () => ({
+    hostedAvailable: true, servers: [{ ...address, mods, modded: true }],
+  }) } };
+  await refreshServers();
+  expect(state.allServers[0]).toBe(model);
+  expect(model).toMatchObject({ mods, modded: true, hasQueriedMods: false });
+  expect(model.modsVerifiedAt).toBeUndefined();
+});
+
+test("an older verified directory response cannot overwrite a newer explicit mod refresh", async () => {
+  const older = Date.now() - 2000;
+  const newer = older + 1000;
+  const { refreshLocalModsCache } = require("../../src/renderer/modManager.js");
+  const { rememberServerMods } = require("../../src/renderer/serverMods.js");
+  refreshLocalModsCache.mockResolvedValue({ status: "complete", mods: [] });
+  document.body.innerHTML = "";
+  state.settings = { autoRefreshEnabled: false };
+  state.sort = { column: "name", direction: "asc" };
+  state.localModsSet = new Set();
+  const existing = {
+    id: "custom-1-2-3-4-2302",
+    ip: "1.2.3.4",
+    port: 2302,
+    name: "Modded Server",
+    mods: [],
+    modded: false,
+    hasQueriedMods: true,
+    modQueryFailed: false,
+    modsVerifiedAt: older,
+  };
+  state.allServers = [existing];
+  state.serversByKey = new Map([["1.2.3.4:2302", existing]]);
+
+  let resolveFetch;
+  window.api = {
+    servers: {
+      fetch: jest.fn(() => new Promise((resolve) => { resolveFetch = resolve; })),
+    },
+  };
+
+  const pendingRefresh = refreshServers(false);
+  await Promise.resolve();
+  // Simulate an explicit Refresh completing while the older directory fetch is still in flight.
+  const freshMod = { id: "1559212036", name: "CF" };
+  existing.mods = [freshMod];
+  existing.modded = true;
+  existing.hasQueriedMods = true;
+  existing.modQueryFailed = false;
+  existing.modsVerifiedAt = newer;
+  rememberServerMods(existing, [freshMod], newer);
+
+  resolveFetch({
+    hostedAvailable: true,
+    servers: [{
+      id: "custom-1-2-3-4-2302",
+      ip: "1.2.3.4",
+      port: 2302,
+      name: "Modded Server",
+      mods: [],
+      modded: false,
+      hasQueriedMods: true,
+      modQueryFailed: false,
+      modsVerifiedAt: older,
+    }],
+  });
+  await pendingRefresh;
+
+  expect(state.allServers[0]).toMatchObject({
+    mods: [freshMod],
+    modded: true,
+    hasQueriedMods: true,
+    modQueryFailed: false,
+    modsVerifiedAt: newer,
   });
 });

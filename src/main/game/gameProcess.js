@@ -70,7 +70,110 @@ function waitForGameEnd(onEnded, {
   setTimeout(poll, pollIntervalMs).unref();
 }
 
+const STEAM_ADD_PID_RE = /\bAppID 221100 adding PID \d+ as a tracked process\b/;
+const STEAM_REMOVE_RUNNING_RE = /\bRemove 221100 from running list\b/;
+const LOG_READ_CHUNK_BYTES = 16 * 1024;
+
+async function snapshotSteamGameProcessLogs(logPaths = []) {
+  return Promise.all(logPaths.map(async (filePath) => {
+    const stats = await fs.promises.stat(filePath).catch(() => null);
+    return {
+      path: filePath,
+      offset: stats?.isFile() ? stats.size : 0,
+      dev: stats?.dev,
+      ino: stats?.ino,
+      remainder: "",
+    };
+  }));
+}
+
+async function readAppendedLogLines(entry) {
+  let chunk = "";
+  const fh = await fs.promises.open(entry.path, "r");
+  try {
+    // Inspect the handle we actually read. A rotated log may already be
+    // longer than the previous one when the next poll opens it.
+    const stats = await fh.stat();
+    if (!stats.isFile()) return [];
+    if (stats.size < entry.offset || entry.dev !== stats.dev || entry.ino !== stats.ino) {
+      entry.offset = 0;
+      entry.remainder = "";
+    }
+    entry.dev = stats.dev;
+    entry.ino = stats.ino;
+    if (stats.size === entry.offset) return [];
+    const buffer = Buffer.alloc(LOG_READ_CHUNK_BYTES);
+    while (entry.offset < stats.size) {
+      const toRead = Math.min(LOG_READ_CHUNK_BYTES, stats.size - entry.offset);
+      const { bytesRead } = await fh.read(buffer, 0, toRead, entry.offset);
+      if (!bytesRead) break;
+      entry.offset += bytesRead;
+      chunk += buffer.toString("utf8", 0, bytesRead);
+    }
+  } finally {
+    await fh.close();
+  }
+
+  const lines = (entry.remainder + chunk).split(/\r?\n/);
+  entry.remainder = lines.pop() ?? "";
+  return lines;
+}
+
+function waitForSteamLogGameEnd(onEnded, logStates = [], {
+  pollIntervalMs = POLL_INTERVAL_MS,
+  startTimeoutMs = GAME_START_TIMEOUT_MS,
+} = {}) {
+  const states = logStates.map((item) => ({ ...item, remainder: item.remainder || "" }));
+  const deadline = Date.now() + startTimeoutMs;
+  let seen = false;
+  let activeLogPath = null;
+  let finished = false;
+
+  const finishOnce = (reason) => {
+    if (finished) return;
+    finished = true;
+    onEnded(reason);
+  };
+
+  if (!states.length) {
+    finishOnce("start-timeout");
+    return;
+  }
+
+  const poll = async () => {
+    if (finished) return;
+    const targets = activeLogPath ? states.filter((s) => s.path === activeLogPath) : states;
+    for (const entry of targets) {
+      let lines;
+      try {
+        lines = await readAppendedLogLines(entry);
+      } catch {
+        continue;
+      }
+      for (const line of lines) {
+        if (STEAM_ADD_PID_RE.test(line)) {
+          seen = true;
+          activeLogPath = entry.path;
+        }
+        if (seen && STEAM_REMOVE_RUNNING_RE.test(line)) {
+          finishOnce("game-ended");
+          return;
+        }
+      }
+    }
+    if (!seen && Date.now() >= deadline) {
+      finishOnce("start-timeout");
+      return;
+    }
+    setTimeout(poll, pollIntervalMs).unref();
+  };
+
+  setTimeout(poll, pollIntervalMs).unref();
+}
+
 module.exports = {
   isGameRunning,
   waitForGameEnd,
+  snapshotSteamGameProcessLogs,
+  waitForSteamLogGameEnd,
 };

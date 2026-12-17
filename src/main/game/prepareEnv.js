@@ -126,7 +126,7 @@ function getLaunchEnvAssignments(settings) {
   return assignments;
 }
 
-function buildExtraParams(settings) {
+function buildExtraParams(settings, includeTemplateArgs = true) {
   if (!settings || typeof settings !== "object") return [];
   let extraParams = [];
 
@@ -135,7 +135,7 @@ function buildExtraParams(settings) {
 
     if (!settings.launchParams.includes("%command%")) {
       extraParams = rawTokens;
-    } else {
+    } else if (includeTemplateArgs) {
       const cmdIndex = rawTokens.findIndex((t) => t.includes("%command%"));
       if (cmdIndex !== -1) {
         extraParams = rawTokens

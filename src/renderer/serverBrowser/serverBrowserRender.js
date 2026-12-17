@@ -8,7 +8,7 @@ import {
   updateServerRowPresentation,
 } from "../serverRow.js";
 import { applyPingResult, getPlayerBadgeClass, renderPingBadge } from "../utils.js";
-import { cancelServerModQueries } from "../serverMods.js";
+import { cancelServerModQueries, expireVerifiedMods } from "../serverMods.js";
 
 let _needsResort = false;
 let _resortTimer = null;
@@ -119,7 +119,7 @@ function rekeyMountedServerDom(oldId, newId) {
   }
 }
 
-function liveMeasurements(server, newServer = null) {
+function liveMeasurements(server, newServer = null, expiredMods = false) {
   if (!Number.isFinite(server.realPing) || server.realPing < 0 || server.failedPing) return {};
   const preserved = {
     realPing: server.realPing,
@@ -131,9 +131,9 @@ function liveMeasurements(server, newServer = null) {
     reportedPlayers: server.reportedPlayers ?? null,
     reportedCapacity: server.reportedCapacity ?? null,
     thirdPerson: server.thirdPerson,
-    modded: server.modded,
     password: Boolean(server.password),
   };
+  if (!expiredMods && !newServer?.hasQueriedMods) preserved.modded = server.modded;
   if (
     server.name &&
     server.name !== "Unknown Server" &&
@@ -585,11 +585,15 @@ export function refreshServers(isBackground = false) {
   }
 
   inFlightRefreshKey = inputKey;
-  const runPromise = (async () => {
+  let displayedMods = state.localModsSet;
+  let displayedSnapshot = state.modScanSnapshot;
+  const renderDirectory = () => {
+    displayedMods = state.localModsSet;
+    displayedSnapshot = state.modScanSnapshot;
+    document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+  };
+  const runPromise = Promise.resolve().then(async () => {
     try {
-      await refreshLocalModsCache();
-      if (myGeneration !== state.bgPing.generation) return;
-
       const { servers: finalServers, hostedAvailable } = await window.api.servers.fetch(myGeneration);
       if (myGeneration !== state.bgPing.generation) return;
       const availabilityChanged = state.hostedListAvailable !== hostedAvailable;
@@ -598,7 +602,7 @@ export function refreshServers(isBackground = false) {
         setFooterStatus(false);
         if (availabilityChanged) {
           markServerDataChanged();
-          document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+          renderDirectory();
         }
         void startBackgroundPinging().catch((error) => console.error("Server ping sweep failed:", error));
         return;
@@ -618,19 +622,33 @@ export function refreshServers(isBackground = false) {
       if (Array.isArray(finalServers) && finalServers.length > 0) {
         const nextServers = [];
         const nextMap = new Map();
+        const now = Date.now();
 
         finalServers.forEach((newServer) => {
           if (!newServer || !newServer.ip) return;
+          expireVerifiedMods(newServer, now);
           const key =
             favoriteKey(newServer.ip, newServer.port) ||
             `${newServer.ip}:${newServer.port}`;
-          const existingInBatchIdx = nextMap.has(key) ? nextMap.get(key) : -1;
-
-          if (existingInBatchIdx !== -1) {
-            const target = nextServers[existingInBatchIdx];
-            const measurements = liveMeasurements(target, newServer);
-            Object.assign(target, newServer, measurements, {
-              originalIndex: existingInBatchIdx,
+          const target = nextMap.get(key);
+          if (target) {
+            if (newServer.isFavoritePlaceholder && !target.isFavoritePlaceholder) return;
+            const expiredMods = expireVerifiedMods(target, now);
+            const measurements = liveMeasurements(target, newServer, expiredMods);
+            const targetVerifiedAt = Number(target.modsVerifiedAt) || 0;
+            const newVerifiedAt = Number(newServer.modsVerifiedAt) || 0;
+            const preservedTargetMods =
+              target.hasQueriedMods && !target.modQueryFailed && targetVerifiedAt > newVerifiedAt
+                ? {
+                    mods: Array.isArray(target.mods) ? target.mods : [],
+                    modded: Boolean(target.modded),
+                    hasQueriedMods: true,
+                    modQueryFailed: false,
+                    modsVerifiedAt: targetVerifiedAt,
+                  }
+                : {};
+            Object.assign(target, newServer, measurements, preservedTargetMods, {
+              originalIndex: target.originalIndex,
               isFavoritePlaceholder: Boolean(newServer.isFavoritePlaceholder),
               _removed: false,
             });
@@ -641,15 +659,28 @@ export function refreshServers(isBackground = false) {
             const model = previousByAddress.get(key);
             previousByAddress.delete(key);
             const previousId = model.id;
-            const measurements = liveMeasurements(model, newServer);
-            const preservedMods =
-              ((model.hasQueriedMods && !model.modQueryFailed) ||
-                (Array.isArray(model.mods) && model.mods.length > 0)) &&
-              (!newServer.mods || newServer.mods.length === 0)
+            const expiredMods = expireVerifiedMods(model, now);
+            const measurements = liveMeasurements(model, newServer, expiredMods);
+            const modelVerifiedAt = Number(model.modsVerifiedAt) || 0;
+            const newVerifiedAt = Number(newServer.modsVerifiedAt) || 0;
+            const keepNewerVerified =
+              model.hasQueriedMods && !model.modQueryFailed && modelVerifiedAt > newVerifiedAt;
+            const preservedMods = keepNewerVerified
+              ? {
+                  mods: Array.isArray(model.mods) ? model.mods : [],
+                  modded: Boolean(model.modded),
+                  hasQueriedMods: true,
+                  modQueryFailed: false,
+                  modsVerifiedAt: modelVerifiedAt,
+                }
+              : !newServer.hasQueriedMods && ((model.hasQueriedMods && !model.modQueryFailed) ||
+                  (Array.isArray(model.mods) && model.mods.length > 0)) &&
+                (!newServer.mods || newServer.mods.length === 0)
                 ? {
                     mods: Array.isArray(model.mods) ? model.mods : [],
                     hasQueriedMods: Boolean(model.hasQueriedMods),
                     modQueryFailed: false,
+                    ...(model.modsVerifiedAt !== undefined && { modsVerifiedAt: model.modsVerifiedAt }),
                     modded:
                       Array.isArray(model.mods) && model.mods.length > 0
                         ? true
@@ -684,8 +715,8 @@ export function refreshServers(isBackground = false) {
               model,
               newServer,
               resetPingState,
-              preservedMods,
               measurements,
+              preservedMods,
               {
                 originalIndex: nextServers.length,
                 isFavoritePlaceholder: Boolean(newServer.isFavoritePlaceholder),
@@ -733,7 +764,7 @@ export function refreshServers(isBackground = false) {
           state.expandedServerId = null;
         }
         markServerDataChanged();
-        document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+        renderDirectory();
         if (!state.bgPing.isRunning) {
           startBackgroundPinging().catch((e) =>
             console.error("Background ping error:", e),
@@ -748,7 +779,7 @@ export function refreshServers(isBackground = false) {
         state.totalPingedCount = 0;
         state.expandedServerId = null;
         markServerDataChanged();
-        document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+        renderDirectory();
       }
       setFooterStatus(hostedAvailable);
       if (hostedAvailable) updateFooterTimestamp();
@@ -760,7 +791,7 @@ export function refreshServers(isBackground = false) {
       setFooterStatus(false);
       if (availabilityChanged && state.allServers.length > 0) {
         markServerDataChanged();
-        document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+        renderDirectory();
       }
     } finally {
       if (inFlightRefreshPromise === runPromise) {
@@ -778,9 +809,18 @@ export function refreshServers(isBackground = false) {
         startCountdown();
       }
     }
-  })();
+  });
 
   inFlightRefreshPromise = runPromise;
+  // Either result may arrive first. The directory renders immediately, and a
+  // later scan repaints only when it changes the badges already on screen.
+  void Promise.all([runPromise, refreshLocalModsCache()]).then(([, snapshot]) => {
+    if (!snapshot || myGeneration !== state.bgPing.generation || !state.allServers.length) return;
+    const installed = state.localModsSet;
+    const changed = displayedMods.size !== installed.size ||
+      [...installed].some(id => !displayedMods.has(id));
+    if (changed || (state.expandedServerId && displayedSnapshot !== snapshot)) renderDirectory();
+  }).catch(error => console.error("Could not refresh installed mods:", error));
   return runPromise;
 }
 

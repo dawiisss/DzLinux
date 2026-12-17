@@ -65,7 +65,7 @@ describe("launchProton", () => {
 
   // fs.access impl where the scanned Proton exe and DayZ exe exist
   function launchPathsExist(p) {
-    if (p === compatToolsDir || p === settings.protonPath || p === dayzExe) {
+    if (p === compatToolsDir || p === settings.protonPath || p === dayzExe || p.startsWith("/usr/bin/")) {
       return Promise.resolve();
     }
     return Promise.reject(new Error("ENOENT"));
@@ -78,7 +78,7 @@ describe("launchProton", () => {
     mockStat = jest.fn().mockImplementation((p) =>
       Promise.resolve({
         isDirectory: () => p !== settings.protonPath,
-        isFile: () => p === settings.protonPath,
+        isFile: () => p === settings.protonPath || p.startsWith("/usr/bin/"),
       }),
     );
     mockReaddir = jest.fn().mockImplementation((dir) => {
@@ -363,8 +363,8 @@ describe("launchProton", () => {
       await launchProton.launchViaProton([], wrappedSettings, jest.fn());
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("gamemoderun");
-      expect(args[0]).toBe("mangohud");
+      expect(cmd).toBe("/usr/bin/gamemoderun");
+      expect(args[0]).toBe("/usr/bin/mangohud");
       expect(args[1]).toBe(settings.protonPath);
       expect(args[2]).toBe("waitforexitandrun");
     });
@@ -383,7 +383,7 @@ describe("launchProton", () => {
       );
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("gamemoderun");
+      expect(cmd).toBe("/usr/bin/gamemoderun");
       expect(args).toEqual([
         settings.protonPath,
         "waitforexitandrun",
@@ -394,7 +394,41 @@ describe("launchProton", () => {
       expect(args.some((a) => a.includes("%command%"))).toBe(false);
     });
 
-    test("expands tokens with %command% embedded in them", async () => {
+    test("validates nested wrappers and keeps private game arguments out of logs", async () => {
+      mockAccess.mockImplementation(launchPathsExist);
+      const log = jest.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        await launchProton.launchViaProton([], { ...settings,
+          launchParams: "gamescope -W 1920 -- mangohud --dlsym %command% -password=fixture-value",
+        }, jest.fn());
+        expect(mockSpawn.mock.calls[0].slice(0, 2)).toEqual(["/usr/bin/gamescope", [
+          "-W", "1920", "--", "/usr/bin/mangohud", "--dlsym", settings.protonPath, "waitforexitandrun", dayzExe, "-password=fixture-value",
+        ]]);
+        expect(JSON.stringify(log.mock.calls)).not.toContain("fixture-value");
+      } finally { log.mockRestore(); }
+    });
+
+    test("accepts quoted DXVK_HUD, negative MALLOC_TRIM_THRESHOLD_, and common gamescope switches", async () => {
+      mockAccess.mockImplementation(launchPathsExist);
+      await launchProton.launchViaProton([], {
+        ...settings,
+        launchParams: 'MALLOC_TRIM_THRESHOLD_=-1 DXVK_HUD="fps,memory" gamescope -e --mangoapp -- %command%',
+      }, jest.fn());
+      const [cmd, args, opts] = mockSpawn.mock.calls[0];
+      expect(cmd).toBe("/usr/bin/gamescope");
+      expect(args).toEqual(["-e", "--mangoapp", "--", settings.protonPath, "waitforexitandrun", dayzExe]);
+      expect(opts.env.MALLOC_TRIM_THRESHOLD_).toBe("-1");
+      expect(opts.env.DXVK_HUD).toBe("fps,memory");
+    });
+
+    test.each(["/home/player/gamescope %command%", "gamescope --unknown-option %command%", "nice -n fast %command%"])(
+      "rejects unsupported wrapper paths and options before spawning", async launchParams => {
+        mockAccess.mockImplementation(launchPathsExist);
+        await expect(launchProton.launchViaProton([], { ...settings, launchParams }, jest.fn())).rejects.toThrow();
+        expect(mockSpawn).not.toHaveBeenCalled();
+      });
+
+    test("accepts the legacy gamescope command marker", async () => {
       mockAccess.mockImplementation(launchPathsExist);
       const expandedSettings = {
         ...settings,
@@ -404,13 +438,47 @@ describe("launchProton", () => {
       await launchProton.launchViaProton([], expandedSettings, jest.fn());
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("gamescope");
-      // Embedded expansion quotes each substituted arg; quotes inside the
-      // token are kept as-is, standalone quoted args are unwrapped.
-      expect(args[0]).toBe(`--exec="${settings.protonPath}"`);
-      expect(args[1]).toBe("waitforexitandrun");
-      expect(args[2]).toBe(dayzExe);
+      expect(cmd).toBe("/usr/bin/gamescope");
+      expect(args.slice(0, 4)).toEqual(["--", settings.protonPath, "waitforexitandrun", dayzExe]);
       expect(args.some((a) => a.includes("%command%"))).toBe(false);
+    });
+
+    test("preserves wrapper symlink invocation path for multicall binaries like BusyBox", async () => {
+      mockAccess.mockImplementation((p) => (p === "/bin/busybox" ? Promise.resolve() : launchPathsExist(p)));
+      mockStat.mockImplementation((p) =>
+        Promise.resolve({
+          isDirectory: () => p !== settings.protonPath,
+          isFile: () => p === settings.protonPath || p === "/bin/busybox" || p.startsWith("/usr/bin/"),
+        }),
+      );
+      const realpathSpy = jest.spyOn(require("node:fs").promises, "realpath")
+        .mockImplementation(async (file) => (file === "/usr/bin/nice" ? "/bin/busybox" : file));
+      try {
+        await launchProton.launchViaProton([], {
+          ...settings,
+          launchParams: "nice -n 5 %command%",
+        }, jest.fn());
+        const [cmd, args] = mockSpawn.mock.calls[0];
+        expect(cmd).toBe("/usr/bin/nice");
+        expect(args).toEqual(["-n", "5", settings.protonPath, "waitforexitandrun", dayzExe]);
+      } finally {
+        realpathSpy.mockRestore();
+      }
+    });
+
+    test("rejects wrapper symlinks resolving outside trusted system roots", async () => {
+      mockAccess.mockImplementation(launchPathsExist);
+      const realpathSpy = jest.spyOn(require("node:fs").promises, "realpath")
+        .mockImplementation(async (file) => (file === "/usr/bin/nice" ? "/tmp/busybox" : file));
+      try {
+        await expect(launchProton.launchViaProton([], {
+          ...settings,
+          launchParams: "nice -n 5 %command%",
+        }, jest.fn())).rejects.toThrow("Could not find an installed nice wrapper");
+        expect(mockSpawn).not.toHaveBeenCalled();
+      } finally {
+        realpathSpy.mockRestore();
+      }
     });
 
     test("strips leading environment variables and assigns them to env object", async () => {
@@ -421,7 +489,7 @@ describe("launchProton", () => {
       };
 
       await launchProton.launchViaProton(
-        ["-nosplash"],
+        [],
         expandedSettings,
         jest.fn(),
       );
@@ -451,8 +519,8 @@ describe("launchProton", () => {
       await launchProton.launchViaProton([], expandedSettings, jest.fn());
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("gamemoderun");
-      expect(args[0]).toBe("mangohud");
+      expect(cmd).toBe("/usr/bin/gamemoderun");
+      expect(args[0]).toBe("/usr/bin/mangohud");
       expect(args[1]).toBe(settings.protonPath);
     });
 
@@ -467,9 +535,9 @@ describe("launchProton", () => {
       await launchProton.launchViaProton([], expandedSettings, jest.fn());
 
       const [cmd, args] = mockSpawn.mock.calls[0];
-      expect(cmd).toBe("gamemoderun");
+      expect(cmd).toBe("/usr/bin/gamemoderun");
       expect(args[0]).toBe(settings.protonPath);
-      expect(args.filter((a) => a === "gamemoderun")).toHaveLength(0);
+      expect(args.filter((a) => a === "/usr/bin/gamemoderun")).toHaveLength(0);
     });
 
     test("rejects when the child process fails to spawn", async () => {

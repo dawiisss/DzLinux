@@ -11,6 +11,18 @@ let waiting = [];
 let active = 0;
 let nextRequestId = 0;
 
+// A model can survive many directory refreshes and outlive its disk entry.
+// Clear the verification before considering either the list or the empty result.
+export function expireVerifiedMods(server, now = Date.now()) {
+  if (!Number.isFinite(server.modsVerifiedAt) || now - server.modsVerifiedAt < CACHE_TTL_MS) return false;
+  delete server.modsVerifiedAt;
+  server.mods = [];
+  server.hasQueriedMods = false;
+  server.modQueryFailed = false;
+  server.modded = true; // Unknown requirements can be expanded and queried again.
+  return true;
+}
+
 export function getServerModCount(server) {
   if (server.mods?.length || (server.hasQueriedMods && !server.modQueryFailed)) {
     return String(server.mods?.length || 0);
@@ -35,7 +47,7 @@ function publishResult(server, consumers = []) {
   const key = server._favKey || favoriteKey(server.ip, server.port);
   const current = findServerByKey(key);
   if (current) targets.add(current);
-  const fields = ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed"];
+  const fields = ["mods", "hasQueriedMods", "modded", "isQueryingMods", "modQueryFailed", "modsVerifiedAt"];
   // Update every object before notifying views, which may synchronously read
   // another representation of the same server while rebuilding its details.
   for (const target of targets) {
@@ -44,21 +56,22 @@ function publishResult(server, consumers = []) {
   for (const target of targets) notify(target);
 }
 
-function applyResult(server, mods, consumers = []) {
+function applyResult(server, mods, consumers = [], verifiedAt = Date.now(), modded = server.modded) {
   server.isQueryingMods = false;
   server.hasQueriedMods = true;
   server.modQueryFailed = mods === null;
   if (mods !== null) {
     server.mods = mods;
-    if (mods.length) server.modded = true;
+    server.modsVerifiedAt = verifiedAt;
+    server.modded = mods.length > 0 || modded;
   }
   publishResult(server, consumers);
 }
 
-export function rememberServerMods(server, mods) {
+export function rememberServerMods(server, mods, timestamp = Date.now()) {
   const key = favoriteKey(server.ip, server.port);
   cache.delete(key);
-  cache.set(key, { mods, timestamp: Date.now() });
+  cache.set(key, { mods, timestamp, modded: server.modded });
   while (cache.size > MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
 }
 
@@ -92,7 +105,7 @@ export function beginServerModRefresh(server) {
       if (!isCurrent()) return;
       pending.delete(key);
       const mods = server.modQueryFailed ? null : server.mods;
-      if (mods !== null) rememberServerMods(server, mods);
+      if (mods !== null) rememberServerMods(server, mods, server.modsVerifiedAt ?? Date.now());
       publishResult(server, consumers);
       entry.resolve(mods);
     },
@@ -132,10 +145,11 @@ function drain() {
       if (!entry.cancelled && pending.get(entry.key) === entry && entry.server.modQueryGeneration === entry.revision &&
           state.bgPing.generation === entry.generation) {
         pending.delete(entry.key);
+        const verifiedAt = Date.now();
         if (mods !== null) {
-          rememberServerMods(entry.server, mods);
+          rememberServerMods(entry.server, mods, verifiedAt);
         }
-        applyResult(entry.server, mods, entry.consumers);
+        applyResult(entry.server, mods, entry.consumers, verifiedAt);
       }
       entry.resolve(mods);
     })().catch(error => {
@@ -157,13 +171,14 @@ export function loadServerMods(server) {
     server.isQueryingMods = true;
     return existing.promise;
   }
+  expireVerifiedMods(server);
   if (server.mods?.length || (server.hasQueriedMods && !server.modQueryFailed)) {
     return Promise.resolve(server.mods || []);
   }
   if (server.modQueryFailed) return Promise.resolve(null);
   const saved = cache.get(key);
   if (saved && Date.now() - saved.timestamp < CACHE_TTL_MS) {
-    applyResult(server, saved.mods);
+    applyResult(server, saved.mods, [], saved.timestamp, saved.modded);
     return Promise.resolve(saved.mods);
   }
   const generation = state.bgPing.generation;

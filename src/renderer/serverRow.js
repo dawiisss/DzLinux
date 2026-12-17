@@ -221,6 +221,9 @@ document.addEventListener("dzlinux:server-mods-updated", event => {
 export function buildDetailRow(server, isFavoritesView = false) {
   const trDetail = document.createElement("tr");
   trDetail.className = "detail-row";
+  trDetail._modScanSnapshot = state.modScanSnapshot;
+  trDetail._localModsSet = state.localModsSet;
+  trDetail._modsVerifiedAt = server.modsVerifiedAt;
   trDetail.id = isFavoritesView
     ? `fav-detail-${server.id}`
     : `detail-${server.id}`;
@@ -260,30 +263,39 @@ export function buildDetailRow(server, isFavoritesView = false) {
       Fetching...
     `;
     try {
-      const freshMods = await window.api.servers.refreshModCache(
+      const refreshed = await window.api.servers.refreshModCache(
         server.ip,
         server.port,
         server.queryPort,
       );
       if (!request.isCurrent()) return;
-      if (freshMods === null) throw new Error("Server is unreachable");
+      if (refreshed === null) throw new Error("Server is unreachable");
+      const freshMods = Array.isArray(refreshed) ? refreshed : refreshed?.mods;
+      if (!Array.isArray(freshMods)) throw new Error("Server is unreachable");
+      const verifiedAt = typeof refreshed?.modsVerifiedAt === "number"
+        ? refreshed.modsVerifiedAt
+        : Date.now();
+      const previousCategory = server.modded;
       server.modQueryFailed = false;
-      if (freshMods && freshMods.length > 0) {
-        server.mods = freshMods;
-        server.hasQueriedMods = true;
-        server.isQueryingMods = false;
+      server.mods = freshMods;
+      server.modded = freshMods.length > 0 || (refreshed.modded ?? server.modded);
+      server.hasQueriedMods = true;
+      server.isQueryingMods = false;
+      server.modsVerifiedAt = verifiedAt;
+      if (freshMods.length > 0) {
         showToast(
           `Mods refreshed: ${freshMods.length} mods found`,
           "#2ec4b6",
           "cube",
         );
       } else {
-        server.mods = [];
-        server.hasQueriedMods = true;
-        server.isQueryingMods = false;
         showToast("No mods found for this server", "#ff9f1c", "alert");
       }
       request.finish();
+      if (server.modded !== previousCategory) {
+        markServerDataChanged();
+        document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+      }
     } catch {
       if (!request.isCurrent()) return;
       server.isQueryingMods = false;

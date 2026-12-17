@@ -80,6 +80,16 @@ export async function initWatchlist() {
       document.dispatchEvent(new CustomEvent("dzlinux:switch-tab", { detail: { tab: "watchlist" } }));
       if (current?.autoJoin.offer?.eventId === event.eventId) void autoJoin.offer(event);
     });
+  }), api().onAlertSummary?.((summary) => {
+    const count = Number(summary?.count) || summary?.alerts?.length || 0;
+    if (!count) return;
+    const names = [...new Set((summary?.alerts || []).map((a) => a.server?.name || a.server?.ip).filter(Boolean))];
+    const label = names.length > 0 && names.length <= 2 && count === (summary?.alerts?.length || 0)
+      ? `${count} watchlist alerts (${names.join(", ")}) — View Watchlist`
+      : `${count} watchlist alerts triggered — View Watchlist`;
+    showToast(label, "var(--accent)", "bell", () => {
+      document.dispatchEvent(new CustomEvent("dzlinux:switch-tab", { detail: { tab: "watchlist" } }));
+    });
   }), api().onAutoJoinOffer((offer) => { void autoJoin.offer(offer); }), api().onOpen((event) => {
     document.dispatchEvent(new CustomEvent("dzlinux:switch-tab", { detail: { tab: "watchlist" } }));
     if (current?.autoJoin.offer?.eventId === event.eventId) void autoJoin.offer(event);
@@ -111,7 +121,8 @@ export async function initWatchlist() {
     if (visible) { update(); relativeTimer = setInterval(update, 1000); }
     else view.closeMenu();
   });
-  window.addEventListener("beforeunload", () => { clearInterval(relativeTimer); view.destroy(); autoJoin.destroy(); for (const off of subscriptions) off(); }, { once: true });
+  window.addEventListener("beforeunload", () => { clearInterval(relativeTimer); view.destroy(); autoJoin.destroy(); for (const off of subscriptions) if (typeof off === "function") off(); }, { once: true });
+  await api().ready();
   await renderWatchlist();
   // A fresh unclaimed offer may arrive before the renderer finished initializing.
   if (current?.autoJoin.offer && current.autoJoin.offer.owner === null) void autoJoin.offer(current.autoJoin.offer);

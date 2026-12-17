@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { app } = require("electron");
 const { writeJsonAtomically } = require("./fileUtils");
-const { parseLegacy: parseFavoriteAddress } = require("./favoritesModel");
+const { canonicalHost, key: serverAddressKey, parseLegacy: parseFavoriteAddress } = require("./favoritesModel");
 const { isBoundedString, isValidModId, isValidPort, validateServerAddress } = require("./validation");
 
 const CACHE_FILE = path.join(app.getPath("userData"), "server_cache.json");
@@ -24,6 +24,7 @@ const MODS_METADATA_CACHE_FILE = path.join(
 );
 const MODS_METADATA_CACHE_TTL = 24 * 60 * 60 * 1000; // 24 hours per entry
 let modCacheRefreshQueue = Promise.resolve();
+const activeModRefreshes = new Map();
 let serverCacheWriteQueue = Promise.resolve();
 
 async function loadServerCache() {
@@ -42,8 +43,8 @@ async function loadServerCache() {
           isFavoritePlaceholder: false,
           originalIndex: idx,
           name: optionalText(s.name) || "Unknown Server",
-          ip: s.ip,
-          port: s.port,
+          ip: canonicalHost(s.ip),
+          port: Number(s.port),
           queryPort: s.queryPort || null,
           players: s.players || 0,
           maxPlayers: s.maxPlayers !== undefined ? s.maxPlayers : 60,
@@ -165,7 +166,12 @@ async function loadModsMetadataCache() {
           entry?.timestamp &&
           now - entry.timestamp < MODS_METADATA_CACHE_TTL
         ) {
-          validEntries.set(key, { ...normalizeSourceMetadata(entry), timestamp: entry.timestamp });
+          let canonicalKey;
+          try { canonicalKey = serverAddressKey(parseFavoriteAddress(key)); }
+          catch { continue; }
+          if ((validEntries.get(canonicalKey)?.timestamp ?? 0) < entry.timestamp) {
+            validEntries.set(canonicalKey, { ...normalizeSourceMetadata(entry), timestamp: entry.timestamp });
+          }
         }
       }
       console.log(
@@ -203,20 +209,27 @@ async function saveModsMetadataCache(entriesMap) {
 // Refresh mods & metadata for a single server by querying via GameDig A2S
 // Updates only that server's entry in the persistent cache, leaves other entries intact
 async function refreshServerModCache(ip, port, queryPort) {
+  let key;
+  const request = new AbortController();
   try {
-    const key = `${ip}:${port}`;
+    key = serverAddressKey({ ip, port });
+    activeModRefreshes.get(key)?.abort();
+    activeModRefreshes.set(key, request);
 
     console.log(`Refreshing mods cache for ${key} via GameDig...`);
     const { queryServerGameDig } = require("./serverQuery");
-    const result = await queryServerGameDig(ip, port, queryPort, undefined, { requireMods: true });
+    const result = await queryServerGameDig(ip, port, queryPort, request.signal, { requireMods: true });
 
     // Failure is not evidence that a server is vanilla. Preserve the cache.
-    if (!result || !Array.isArray(result.mods)) return null;
+    if (request.signal.aborted || !Array.isArray(result?.mods)) return null;
+    const timestamp = Date.now();
 
     const update = modCacheRefreshQueue.then(async () => {
+      if (request.signal.aborted) return null;
       const cache = await loadModsMetadataCache();
+      if (request.signal.aborted) return null;
       const entry = {
-        timestamp: Date.now(),
+        timestamp,
         mods: normalizeSourceMods(result.mods),
         country: cache.get(key)?.country || "",
         thirdPerson: result.thirdPerson,
@@ -237,6 +250,8 @@ async function refreshServerModCache(ip, port, queryPort) {
   } catch (e) {
     console.error(`Failed to refresh mods cache for ${ip}:${port}:`, e.message);
     return null;
+  } finally {
+    if (activeModRefreshes.get(key) === request) activeModRefreshes.delete(key);
   }
 }
 
@@ -350,9 +365,9 @@ function filterValidSourceServers(entries) {
           isBoundedString(entry.name, MAX_SERVER_NAME_LENGTH)),
     )
     .map(({ ip, port, queryPort, name, ...metadata }) => ({
-      ip,
-      port,
-      ...(queryPort !== undefined && { queryPort }),
+      ip: canonicalHost(ip),
+      port: Number(port),
+      ...(queryPort !== undefined && { queryPort: queryPort === null ? null : Number(queryPort) }),
       ...(name !== undefined && { name }),
       ...normalizeSourceMetadata(metadata),
     }));
@@ -375,10 +390,8 @@ function normalizeSourceServer(entry) {
 function buildPhonebookServers(allCustomData, modsMetadataCache, serversMap) {
   const servers = [];
   allCustomData.forEach((custom) => {
-    const cacheKey = `${custom.ip}:${custom.port}`;
-    const cachedEntry = modsMetadataCache.get(cacheKey);
-
     const mapKey = `${custom.ip}:${custom.port}`;
+    const cachedEntry = modsMetadataCache.get(mapKey);
     const existingIdx = serversMap.has(mapKey) ? serversMap.get(mapKey) : -1;
     if (existingIdx !== -1 && servers[existingIdx]) {
       servers[existingIdx] = {
@@ -388,13 +401,6 @@ function buildPhonebookServers(allCustomData, modsMetadataCache, serversMap) {
         originalIndex: existingIdx,
       };
     } else {
-      const resolvedMods =
-        custom.mods && custom.mods.length > 0
-          ? custom.mods
-          : cachedEntry && cachedEntry.mods
-            ? cachedEntry.mods
-            : [];
-
       servers.push({
         id: `custom-${String(custom.ip).replace(/[.:]/g, "-")}-${custom.port}`,
         originalIndex: servers.length,
@@ -407,18 +413,13 @@ function buildPhonebookServers(allCustomData, modsMetadataCache, serversMap) {
         reportedPlayers: null,
         reportedCapacity: null,
         status: "offline",
-        mods: resolvedMods,
+        mods: custom.mods || [],
         customList: true,
         ping: undefined,
         country:
           custom.country || (cachedEntry ? cachedEntry.country : "") || "",
         thirdPerson: custom.thirdPerson !== false,
-        modded:
-          (custom.mods && custom.mods.length > 0) ||
-          (cachedEntry &&
-            cachedEntry.mods &&
-            cachedEntry.mods.length > 0) ||
-          custom.modded !== false,
+        modded: Boolean(custom.mods?.length) || custom.modded !== false,
         time: custom.time || (cachedEntry ? cachedEntry.time : "") || "",
         map: custom.map || (cachedEntry ? cachedEntry.map : "") || "",
         password:
@@ -622,30 +623,34 @@ let unnumberedGenerationSeq = 0;
 
 async function projectUserServerView(sourceServers, settings, isAborted, allowNetwork, modsMetadataCache = null) {
   const serversMap = new Map();
-  const projected = sourceServers.map((s, idx) => {
+  const projected = [];
+  for (const s of sourceServers) {
     const serverKey = `${s.ip}:${s.port}`;
-    const cachedModEntry = modsMetadataCache && modsMetadataCache[serverKey];
-    const mods =
-      cachedModEntry && Array.isArray(cachedModEntry.mods) && cachedModEntry.mods.length > 0
-        ? [...cachedModEntry.mods]
-        : Array.isArray(s.mods)
-          ? [...s.mods]
-          : [];
+    const idx = serversMap.get(serverKey) ?? projected.length;
     const clone = {
       ...s,
       id: `custom-${String(s.ip).replace(/[.:]/g, "-")}-${s.port}`,
       isFavoritePlaceholder: false,
       originalIndex: idx,
-      mods,
-      modded: s.modded || mods.length > 0,
+      mods: [...(s.mods || [])],
+      modded: s.modded || Boolean(s.mods?.length),
     };
     delete clone.verifiedCommunity;
     serversMap.set(serverKey, idx);
-    return clone;
-  });
+    projected[idx] = clone;
+  }
 
   injectFavoritesPlaceholders(projected, settings?.favorites, serversMap);
   if (isAborted()) return [];
+  for (const server of projected) {
+    const entry = modsMetadataCache?.get(`${server.ip}:${server.port}`);
+    if (!Array.isArray(entry?.mods)) continue;
+    server.mods = [...entry.mods];
+    server.modded = entry.modded ?? entry.mods.length > 0;
+    server.hasQueriedMods = true;
+    server.modQueryFailed = false;
+    server.modsVerifiedAt = entry.timestamp;
+  }
 
   // Source records are already tagged, but newly projected favorites are not.
   // Reuse the independent monetization cache without changing source cache age.
@@ -709,7 +714,7 @@ async function fetchDayZServers(arg1, arg2) {
     const fallback = cachedSource?.servers?.length
       ? cachedSource.servers
       : buildPhonebookServers(custom, modsMetadataCache, new Map());
-    return finish(fallback, settings, false);
+    return finish(fallback, settings, false, modsMetadataCache);
   }
 
   const sourceServers = buildPhonebookServers(hostedData.concat(custom), modsMetadataCache, new Map());
@@ -719,7 +724,7 @@ async function fetchDayZServers(arg1, arg2) {
     await saveServerCache(sourceServers, isAborted);
   }
   if (isAborted()) return cancelled;
-  return finish(sourceServers, settings, true);
+  return finish(sourceServers, settings, true, modsMetadataCache);
 }
 
 module.exports = {

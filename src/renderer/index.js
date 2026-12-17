@@ -3,7 +3,7 @@ import "./components/app-icon.js";
 import { initAudio } from "./audio.js";
 import { initTheme } from "./theme.js";
 import { initSettings } from "./settings.js";
-import { initModManager, refreshLocalModsCache } from "./modManager.js";
+import { initModManager } from "./modManager.js";
 import { initFavorites } from "./favorites.js";
 import { initWatchlist } from "./watchlist.js";
 import { initContextMenu } from "./contextMenu.js";
@@ -65,7 +65,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   await safeInit("UIBehavior", initUIBehavior);
 
   // Initial data loads
-  await safeInit("LocalModsCache", refreshLocalModsCache);
   await safeInit("HistoryLoad", loadAndRenderHistory);
   void Promise.resolve()
     .then(() => refreshServers())

@@ -64,6 +64,7 @@ The installer uses `jq` or Python 3 to read GitHub release metadata and requires
 - Automatically scans your Steam directories to detect installed Proton versions (Proton GE, Experimental, etc.).
 - **Multi-Library Steam Support**: Automatically locates DayZ installs and Workshop content across secondary Steam libraries defined in `libraryfolders.vdf`, supporting symlinked paths and multi-drive storage.
 - Launch DayZ with the best compatibility layer in one click.
+- Steam launches support the native client and Flatpak Steam. With a custom Proton version, put supported system wrappers before `%command%` and DayZ arguments after it. For example, `DXVK_HUD=fps gamescope -W 1920 -H 1080 -- %command% -nosplash` runs the selected Proton installation at that output resolution. Supported wrappers include `gamemoderun`, `mangohud`, `gamescope`, `prime-run`, `taskset`, `nice`, and `obs-gamecapture`.
 - **Native Wayland Support**: Toggle native Wayland flags (`PROTON_ENABLE_WAYLAND=1`) and Ozone platform flags directly from settings.
 
 ### Favorites
@@ -74,7 +75,7 @@ The installer uses `jq` or Python 3 to read GitHub release metadata and requires
 ### Watchlist and Auto-Join System
 - **Clear Watch Conditions**: Watch for at least a chosen number of free slots, a minimum population, or a server returning after two consecutive failed checks. Unknown population/capacity never counts as zero. An already-online server does not immediately trigger a back-online watch.
 - **Monitoring Feedback**: See current watch-query results, last-check times, unreachable/stale data, pause/snooze state, and the next automatic check. Refresh queries watched servers immediately, including display-only checks for paused/snoozed entries. Long lists scroll, and consecutive outage checks remain valid across slow query cycles.
-- **Alert Controls**: New watches alert once and pause. Keep watching rearms after a new qualifying episode with a 1-, 5-, or 15-minute cooldown; continuously matching conditions do not produce periodic reminders. Use Watch again, Snooze 15 minutes, or Wake now explicitly. Connect and its action menu stay aligned, with Watch again on a separate line.
+- **Alert Controls**: New watches alert once and pause. Keep watching repeats free-slot and population alerts after the selected 1-, 5-, or 15-minute cooldown while the condition remains true. A back-online alert requires a new outage. Use Watch again, Snooze 15 minutes, or Wake now explicitly. Connect and its action menu stay aligned, with Watch again on a separate line.
 - **Predictable Auto-Join**: Opt in per server and set priority (1 highest). One five-second countdown runs at a time, followed by a fresh condition check, fresh server mod requirements, and the existing installed/missing-mod workflow. Manual connections take precedence. A successful launch request suspends further automatic offers until Resume auto-join is selected; notifications continue.
 - **Background Monitoring**: Main-process polling continues across tab changes and minimized windows while DzLinux runs. Automatic polling can be disabled separately; Refresh still evaluates eligible watches. Closing the application stops monitoring. Sleep/resume resets outage continuity and expires old countdowns.
 
@@ -210,7 +211,26 @@ DzLinux stores all user data locally at:
 | `mods_metadata_cache.json` | Per-server mod lists from A2S queries (24-hour TTL) |
 | `logs/dzlinux.log` | Application log file (7-day rolling retention) |
 
-No data is ever sent to external servers. All queries and settings remain entirely local on your machine.
+Settings, favorites, history, and logs are stored on your device. DzLinux retrieves public server lists and release information, queries game servers for status and mod requirements, and sends Workshop item IDs to Steam for metadata and downloads.
+
+### Servers with forwarded game ports
+
+On a shared host, DzLinux checks the game port in each query reply to avoid loading another server's mods. If the server operator confirms that the public game port differs from the advertised port, add or update that server in `~/.config/dzlinux/custom_servers.json`. Keep any other entries in the array and restart DzLinux after saving.
+
+This example connects to public port `2402` and accepts the advertised game port `2302` only when querying `27017` on that host.
+
+```json
+[
+  {
+    "ip": "dayz.example.org",
+    "port": 2402,
+    "queryPort": 27017,
+    "advertisedGamePort": 2302
+  }
+]
+```
+
+DzLinux still uses saved query ports as hints. It ignores forwarding rules inferred from earlier replies.
 
 ---
 

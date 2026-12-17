@@ -1,4 +1,6 @@
 const axios = require("axios");
+const { readWorkshopRequirements } = require("./workshopRequirements");
+const { isValidModId } = require("./validation");
 const { createQueryLimiter } = require("./queryLimiter");
 
 const dependencyCache = new Map();
@@ -11,6 +13,7 @@ const MAX_TREE_NODES = 5000;
 const BATCH_SIZE = 50;
 const CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 1000;
+let workshopRetryAt = 0;
 
 function makeNode(id, name, children = [], flags = {}) {
   return { id, name: name || `Mod ${id}`, children, ...flags };
@@ -53,7 +56,8 @@ async function fetchChunk(ids, signal) {
     const entry = {
       title: item.title || `Mod ${id}`,
       childIds,
-      truncated: children.length > MAX_CHILDREN,
+      needsRelationships: !Array.isArray(item.children),
+      truncated: !Array.isArray(item.children) || children.length > MAX_CHILDREN,
       sizeBytes: parseFileSize(item.file_size),
       timestamp: Date.now(),
     };
@@ -117,12 +121,42 @@ async function getModDownloadSizes(modIds) {
   return ids.map(id => ({ id, sizeBytes: entries.get(id)?.sizeBytes ?? null }));
 }
 
+async function loadRelationships(id, entry, signal) {
+  if (!entry?.needsRelationships || !isValidModId(id)) return;
+  const children = await requestSlots.run(async () => {
+    if (Date.now() < workshopRetryAt) return null;
+    const { data } = await axios.get("https://steamcommunity.com/sharedfiles/filedetails/", {
+      params: { id, l: "english" }, signal, timeout: 5000, maxRedirects: 0,
+      responseType: "text", maxContentLength: 2 * 1024 * 1024,
+    });
+    return readWorkshopRequirements(data, id);
+  }, signal).catch(error => {
+    if (error.response?.status === 429) {
+      const retryAfter = error.response.headers?.["retry-after"];
+      const until = /^\d+$/.test(retryAfter) ? Date.now() + Number(retryAfter) * 1000 : Date.parse(retryAfter);
+      workshopRetryAt = Math.max(workshopRetryAt, Number.isFinite(until) ? until : Date.now() + 60000);
+    }
+    return null;
+  });
+  signal?.throwIfAborted();
+  if (children !== null) {
+    entry.childIds = children.slice(0, MAX_CHILDREN);
+    entry.truncated = children.length > MAX_CHILDREN;
+    entry.needsRelationships = false;
+  }
+}
+
 async function collectDependencies(roots, signal) {
   const graph = new Map();
   const queued = new Set(roots);
   let frontier = roots;
   for (let depth = 0; depth < MAX_DEPTH && frontier.length; depth++) {
     const details = await fetchPublishedFileDetailsBatch(frontier, signal);
+    for (let start = 0; start < frontier.length; start += BATCH_SIZE) {
+      signal?.throwIfAborted();
+      await Promise.all(frontier.slice(start, start + BATCH_SIZE).map(id =>
+        loadRelationships(id, details.get(id), signal)));
+    }
     const next = [];
     for (const id of frontier) {
       const entry = details.get(id);
@@ -202,5 +236,6 @@ module.exports = {
   _clearCache: () => {
     dependencyCache.clear();
     inFlightRequests.clear();
+    workshopRetryAt = 0;
   },
 };

@@ -60,7 +60,7 @@ function expectBothViews(mods) {
 }
 
 beforeAll(async () => {
-  document.documentElement.innerHTML = fs.readFileSync(path.join(__dirname, "../../src/index.html"), "utf8");
+  document.documentElement.innerHTML = await fs.promises.readFile(path.join(__dirname, "../../src/index.html"), "utf8");
   document.getElementById("favorites").classList.add("active");
   jest.spyOn(window, "requestAnimationFrame").mockImplementation(callback => { renderCallbacks.push(callback); return renderCallbacks.length; });
   jest.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
@@ -155,13 +155,36 @@ test.each(["browser", "favorites"])("a %s refresh supersedes an older automatic 
   expect(window.api.servers.queryMods).toHaveBeenCalledTimes(1);
 });
 
+test("an expanded favorite can update its installed badge without interrupting later rows", async () => {
+  automatic.resolve(freshMods);
+  await settle();
+  const next = { ...favorite, id: "next", name: "Second", ip: "192.0.2.18", addedOrder: 1 };
+  const update = () => onChanged({ revision, dataRevision: revision, entries: [favorite, next], groups: [], observations: {} });
+  update();
+  await settle();
+  expect(detail("favorites").querySelector(".mod-pill.missing")).not.toBeNull();
+  state.localModsSet = new Set(["222"]);
+  next.name = "Updated second";
+  update();
+  await settle();
+  expect(detail("favorites").querySelector(".mod-pill.installed")).not.toBeNull();
+  expect(document.querySelector("#fav-row-next .favorite-name").textContent).toBe("Updated second");
+});
+
 test("an empty Favorites refresh remains vanilla after an older browser result arrives", async () => {
-  window.api.servers.refreshModCache.mockResolvedValue([]);
+  const modsVerifiedAt = Date.now();
+  window.api.servers.refreshModCache.mockResolvedValue({ mods: [], modded: false, modsVerifiedAt });
   refresh("favorites");
   await settle();
   automatic.resolve(staleMods);
   await settle();
   expectBothViews([]);
+  expect(browser).toMatchObject({ modded: false, modsVerifiedAt });
+  expect(getPlaceholderServerById(favorite.id)).toMatchObject({ modded: false, modsVerifiedAt });
+  expect(document.getElementById("row-" + browser.id).querySelector(".badge-vanilla")).not.toBeNull();
+  const replacement = { ...browser, modded: true, hasQueriedMods: false };
+  await loadServerMods(replacement);
+  expect(replacement.modded).toBe(false);
 });
 
 test("an older browser result cannot hide a failed Favorites refresh", async () => {

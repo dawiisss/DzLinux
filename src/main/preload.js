@@ -84,6 +84,7 @@ contextBridge.exposeInMainWorld("api", {
     onRefreshProgress: (callback) => subscribe("favorites:progress", callback),
   },
   watchlist: {
+    ready: () => ipcRenderer.invoke("watchlist:ready"),
     getSnapshot: () => ipcRenderer.invoke("watchlist:snapshot"),
     add: (input) => ipcRenderer.invoke("watchlist:command", "add", [input]),
     update: (id, patch, revision) => ipcRenderer.invoke("watchlist:command", "update", [id, patch, revision]),
@@ -99,6 +100,7 @@ contextBridge.exposeInMainWorld("api", {
     resumeAutoJoin: () => ipcRenderer.invoke("watchlist:resume-auto"),
     onChanged: (callback) => subscribe("watchlist:changed", callback),
     onAlert: (callback) => subscribe("watchlist:alert", callback),
+    onAlertSummary: (callback) => subscribe("watchlist:alert-summary", callback),
     onAutoJoinOffer: (callback) => subscribe("watchlist:offer", callback),
     onOpen: (callback) => subscribe("watchlist:open", callback),
   },

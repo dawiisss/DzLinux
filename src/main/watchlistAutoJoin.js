@@ -1,4 +1,5 @@
 const { randomUUID } = require("node:crypto");
+const OFFER_TTL_MS = 30000;
 
 class WatchlistAutoJoin {
   constructor(now = Date.now) {
@@ -14,7 +15,7 @@ class WatchlistAutoJoin {
     const event = events.filter((item) => item.autoJoin)
       .sort((a, b) => a.priority - b.priority || a.watchId.localeCompare(b.watchId))[0];
     if (!event) return null;
-    this.offer = { ...event, offerId: randomUUID(), createdAt: this.now(), expiresAt: this.now() + 30000, owner: null, deadline: null };
+    this.offer = { ...event, offerId: randomUUID(), createdAt: this.now(), expiresAt: this.now() + OFFER_TTL_MS, owner: null, deadline: null };
     return this.offer;
   }
 
@@ -55,4 +56,4 @@ class WatchlistAutoJoin {
   }
 }
 
-module.exports = { WatchlistAutoJoin };
+module.exports = { WatchlistAutoJoin, OFFER_TTL_MS };
