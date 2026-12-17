@@ -4,13 +4,11 @@ import { refreshLocalModsCache } from "../modManager.js";
 import { serverPassesFilters } from "./serverBrowserCore.js";
 import {
   buildServerRow,
-  renderMetadataBadges,
   updateServerRowPresentation,
 } from "../serverRow.js";
-import { applyPingResult, getPlayerBadgeClass, renderPingBadge } from "../utils.js";
+import { applyPingResult } from "../utils.js";
 import { cancelServerModQueries, expireVerifiedMods } from "../serverMods.js";
 
-let _needsResort = false;
 let _resortTimer = null;
 let _renderPending = false;
 let _renderTimer = null;
@@ -56,7 +54,6 @@ function clearPendingRenderTimers() {
     clearTimeout(_resortTimer);
     _resortTimer = null;
   }
-  _needsResort = false;
   if (_statsTimer) {
     clearTimeout(_statsTimer);
     _statsTimer = null;
@@ -162,20 +159,31 @@ export async function refreshExpandedServerMods() {
   }
 }
 
-export function updateStatsBar(filtered) {
-  const pingedServers = state.allServers.filter(
-    (s) => s.realPing !== undefined && s.realPing !== -1 && !s.failedPing
-  );
-  const totalPlayers = pingedServers.reduce(
-    (sum, s) => sum + (s.players || 0),
-    0
-  );
+// A full render already knows the filtered count. Between renders, collect it
+// alongside population totals without allocating temporary server arrays.
+function updateStats(filteredCount) {
+  const countMatches = filteredCount === undefined;
+  let matches = filteredCount ?? 0;
+  let online = 0;
+  let players = 0;
+  for (const server of state.allServers) {
+    if (server.realPing !== undefined && server.realPing !== -1 && !server.failedPing) {
+      online++;
+      players += server.players || 0;
+    }
+    if (countMatches && serverPassesFilters(server)) matches++;
+  }
   const totalEl = document.getElementById("statTotalServers");
-  if (totalEl) totalEl.textContent = pingedServers.length;
+  if (totalEl) totalEl.textContent = online;
   const playersEl = document.getElementById("statTotalPlayers");
-  if (playersEl) playersEl.textContent = totalPlayers;
+  if (playersEl) playersEl.textContent = players;
   const filteredEl = document.getElementById("statFilteredServers");
-  if (filteredEl) filteredEl.textContent = filtered.length;
+  if (filteredEl) filteredEl.textContent = matches;
+  return matches;
+}
+
+export function updateStatsBar(filtered) {
+  updateStats(filtered.length);
 }
 
 export function updateFooterTimestamp() {
@@ -263,28 +271,24 @@ export function updateStatsInline() {
   }, 200);
 }
 
-export function updateStatsInlineSync() {
-  const allPinged = state.allServers.filter(
-    (s) => s.realPing !== undefined && s.realPing !== -1 && !s.failedPing
-  );
-  const filteredCount = state.allServers.filter((s) => serverPassesFilters(s)).length;
-  const totalEl = document.getElementById("statTotalServers");
-  if (totalEl) totalEl.textContent = allPinged.length;
-  const playersEl = document.getElementById("statTotalPlayers");
-  if (playersEl) {
-    playersEl.textContent = allPinged.reduce(
-      (sum, s) => sum + (s.players || 0),
-      0
-    );
+// The browser body contains server rows and at most one expanded detail.
+// Use the live row count rather than searching every cell on every ping.
+function visibleServerCount(tbody) {
+  let count = tbody.rows.length;
+  if (state.expandedServerId && document.getElementById(`detail-${state.expandedServerId}`)?.parentNode === tbody) {
+    count--;
   }
-  const filteredEl = document.getElementById("statFilteredServers");
-  if (filteredEl) filteredEl.textContent = filteredCount;
+  for (let row = tbody.firstElementChild; row?.classList.contains("skeleton-row"); row = row.nextElementSibling) {
+    count--;
+  }
+  return count;
+}
 
+export function updateStatsInlineSync() {
+  const filteredCount = updateStats();
   const totalPages = Math.ceil(filteredCount / state.pagination.size) || 1;
   const tbody = document.getElementById("serverListBody");
-  const visibleRows = tbody
-    ? tbody.querySelectorAll("tr.server-row").length
-    : 0;
+  const visibleRows = tbody ? visibleServerCount(tbody) : 0;
   const startIdx = (state.pagination.page - 1) * state.pagination.size;
   const endIdx = Math.min(startIdx + visibleRows, filteredCount);
   const paginationInfo = document.getElementById("paginationInfo");
@@ -299,13 +303,9 @@ export function updateStatsInlineSync() {
 }
 
 export function insertServerRow(server) {
-  if (!serverPassesFilters(server)) return;
-  const rowId = `row-${server.id}`;
-  if (document.getElementById(rowId)) return;
   const tbody = document.getElementById("serverListBody");
-  if (!tbody) return;
-  const visibleRows = tbody.querySelectorAll("tr.server-row").length;
-  if (visibleRows >= state.pagination.size) return;
+  if (!tbody || visibleServerCount(tbody) >= state.pagination.size) return;
+  if (document.getElementById(`row-${server.id}`) || !serverPassesFilters(server)) return;
   const tr = buildServerRow(server);
   if (tr && typeof tr === "object" && "nodeType" in tr) {
     tbody.appendChild(tr);
@@ -313,21 +313,26 @@ export function insertServerRow(server) {
   updateStatsInline();
 }
 
-async function asyncPool(iterable, iteratorFn, concurrency, shouldAbortFn) {
-  const executing = new Set();
-  for (const item of iterable) {
-    if (shouldAbortFn && shouldAbortFn()) {
-      break;
-    }
-    const p = Promise.resolve().then(() => iteratorFn(item));
-    executing.add(p);
-    const clean = () => executing.delete(p);
-    p.then(clean).catch(clean);
-    if (executing.size >= concurrency) {
-      await Promise.race(executing);
+async function asyncPool(queue, iteratorFn, concurrency, shouldAbortFn) {
+  // Each worker takes the next queued server as soon as its own ping settles.
+  // Racing the entire pool per reply attached more handlers to every slow ping.
+  let next = 0;
+  async function worker() {
+    while (next < queue.length && !shouldAbortFn()) {
+      await iteratorFn(queue[next++]);
     }
   }
-  await Promise.all(executing);
+  await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+}
+
+function scheduleResort(generation) {
+  if (_resortTimer) return;
+  _resortTimer = setTimeout(() => {
+    _resortTimer = null;
+    if (generation === state.bgPing.generation && state.expandedServerId === null) {
+      document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
+    }
+  }, 400);
 }
 
 export async function startBackgroundPinging() {
@@ -336,14 +341,18 @@ export async function startBackgroundPinging() {
   updateRefreshProgressIndicator();
   const myGeneration = state.bgPing.generation;
   const seen = new Set();
+  const favorites = [];
   const priorityQueue = [];
   const secondaryQueue = [];
   for (const s of state.allServers) {
     if (s.realPing === undefined || s._needsRefreshPing) {
-      const key = favoriteKey(s.ip, s.port) || `${s.ip}:${s.port}`;
+      const key = s._favKey || favoriteKey(s.ip, s.port);
       if (!seen.has(key)) {
         seen.add(key);
-        if (
+        // Favorites sort first, but a saved address may be last in the directory.
+        if (!state.flags.hideFavorites && state.favoritesSet.has(key)) {
+          favorites.push(s);
+        } else if (
           s._needsRefreshPing &&
           Number.isFinite(s.realPing) &&
           s.realPing >= 0 &&
@@ -356,7 +365,7 @@ export async function startBackgroundPinging() {
       }
     }
   }
-  const queue = priorityQueue.concat(secondaryQueue);
+  const queue = favorites.concat(priorityQueue, secondaryQueue);
 
   await asyncPool(
     queue,
@@ -393,108 +402,18 @@ export async function startBackgroundPinging() {
 
       applyPingResult(server, statusObj);
 
-      if (!serverPassesFilters(server)) {
-        if (!_needsResort) {
-          _needsResort = true;
-          if (_resortTimer) clearTimeout(_resortTimer);
-          _resortTimer = setTimeout(() => {
-            _resortTimer = null;
-            _needsResort = false;
-            if (myGeneration !== state.bgPing.generation) return;
-            import("../serverBrowser.js").then(({ renderServers }) => {
-              if (myGeneration !== state.bgPing.generation) return;
-              if (state.expandedServerId === null) renderServers();
-            });
-          }, 400);
-        }
-        updateStatsInline();
-        return;
-      }
+      // A first timeout in hosted mode was never visible or counted.
+      if (isFirstPing && state.hostedListAvailable && server.failedPing) return;
+      updateStatsInline();
+      scheduleResort(myGeneration);
+      if (!serverPassesFilters(server)) return;
 
       const rowEl = document.getElementById(`row-${server.id}`);
       const favRowEl = document.getElementById(`fav-row-${server.id}`);
-      if (typeof updateServerRowPresentation === "function") {
-        if (rowEl) updateServerRowPresentation(rowEl, server, false);
-        if (favRowEl) updateServerRowPresentation(favRowEl, server, true);
-      } else {
-        if (statusObj !== null) {
-          if (statusObj.name) {
-            if (rowEl) {
-              const nameCell = rowEl.querySelector(".server-name-cell");
-              if (nameCell) {
-                nameCell.textContent = statusObj.name;
-                nameCell.title = statusObj.name;
-              }
-            }
-            if (favRowEl) {
-              const favNameCell = favRowEl.querySelector(".server-name-cell");
-              if (favNameCell) {
-                favNameCell.textContent = statusObj.name;
-                favNameCell.title = statusObj.name;
-              }
-            }
-          }
-
-          const rowId =
-            server.id ||
-            `${server.ip}:${server.port}`.replace(/[^a-zA-Z0-9]/g, "-");
-          const metaCell = document.getElementById(`meta-cell-${rowId}`);
-          if (metaCell) {
-            metaCell.replaceChildren();
-            metaCell.appendChild(renderMetadataBadges(server));
-          }
-          const favMetaCell = document.getElementById(`fav-meta-cell-${rowId}`);
-          if (favMetaCell) {
-            favMetaCell.replaceChildren();
-            favMetaCell.appendChild(renderMetadataBadges(server));
-          }
-        }
-
-        if (
-          server.players > 0 ||
-          (statusObj !== null && statusObj.players !== null)
-        ) {
-          const rowId =
-            server.id ||
-            `${server.ip}:${server.port}`.replace(/[^a-zA-Z0-9]/g, "-");
-          const playerCell = document.getElementById(`player-cell-${rowId}`);
-          if (playerCell) {
-            const bc = getPlayerBadgeClass(server.players, server.maxPlayers);
-            playerCell.replaceChildren();
-            const ps = document.createElement("span");
-            ps.className = `player-badge ${bc}`;
-            ps.textContent = `${server.players}/${server.maxPlayers}`;
-            playerCell.appendChild(ps);
-          }
-          const pingCell = document.getElementById(`ping-cell-${rowId}`);
-          if (pingCell) {
-            pingCell.replaceChildren();
-            pingCell.appendChild(renderPingBadge(server.realPing));
-          }
-        }
-      }
-
-      if (isFirstPing) {
-        state.totalPingedCount = (state.totalPingedCount || 0) + 1;
-      }
-
-      if (server.players > 0 || !isFirstPing) {
-        if (!_needsResort) {
-          _needsResort = true;
-          if (_resortTimer) clearTimeout(_resortTimer);
-          _resortTimer = setTimeout(() => {
-            _resortTimer = null;
-            _needsResort = false;
-            if (myGeneration !== state.bgPing.generation) return;
-            import("../serverBrowser.js").then(({ renderServers }) => {
-              if (myGeneration !== state.bgPing.generation) return;
-              if (state.expandedServerId === null) renderServers();
-            });
-          }, 400);
-        }
-      }
-      updateStatsInline();
-      insertServerRow(server);
+      if (rowEl) updateServerRowPresentation(rowEl, server, false);
+      if (favRowEl) updateServerRowPresentation(favRowEl, server, true);
+      if (isFirstPing) state.totalPingedCount = (state.totalPingedCount || 0) + 1;
+      if (!rowEl) insertServerRow(server);
     },
     state.settings?.queryConcurrency || 150,
     () => myGeneration !== state.bgPing.generation
@@ -512,10 +431,10 @@ export async function startBackgroundPinging() {
     document.dispatchEvent(new CustomEvent("dzlinux:render-servers"));
   }
 
-  const stillUnpinged = state.allServers.filter(
+  const stillUnpinged = state.allServers.some(
     (s) => s.realPing === undefined || s._needsRefreshPing
-  ).length;
-  if (stillUnpinged > 0) {
+  );
+  if (stillUnpinged) {
     if (_pingRetryTimer) clearTimeout(_pingRetryTimer);
     _pingRetryTimer = setTimeout(() => {
       _pingRetryTimer = null;
@@ -611,9 +530,7 @@ export function refreshServers(isBackground = false) {
       const previousByAddress = new Map();
       for (const existing of state.allServers) {
         if (!existing || !existing.ip) continue;
-        const key =
-          favoriteKey(existing.ip, existing.port) ||
-          `${existing.ip}:${existing.port}`;
+        const key = existing._favKey || favoriteKey(existing.ip, existing.port);
         if (!previousByAddress.has(key)) {
           previousByAddress.set(key, existing);
         }
@@ -749,11 +666,7 @@ export function refreshServers(isBackground = false) {
         }
 
         state.allServers = nextServers;
-        if (!state.serversByKey) state.serversByKey = new Map();
-        state.serversByKey.clear();
-        for (const [k, srv] of nextMap.entries()) {
-          state.serversByKey.set(k, srv);
-        }
+        state.serversByKey = nextMap;
         state.totalPingedCount = state.allServers.filter(
           (s) => s.realPing !== undefined
         ).length;

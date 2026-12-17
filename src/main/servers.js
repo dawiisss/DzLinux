@@ -496,7 +496,7 @@ function injectFavoritesPlaceholders(servers, favorites, serversMap) {
   }
 }
 
-async function fetchAndApplyMonetization(servers, allowNetwork = true) {
+async function loadMonetizationList(allowNetwork) {
   try {
     let monetizedSet = await loadMonetizationCache();
     if (monetizedSet) {
@@ -536,14 +536,17 @@ async function fetchAndApplyMonetization(servers, allowNetwork = true) {
       );
     }
 
-    if (!monetizedSet) return;
-    servers.forEach((s) => {
-      if (monetizedSet.has(`${s.ip}:${s.port}`)) {
-        s.monetized = true;
-      }
-    });
+    return monetizedSet;
   } catch (e) {
     console.error("Failed to fetch monetization list:", e.message);
+    return null;
+  }
+}
+
+function applyMonetization(servers, monetizedSet) {
+  if (!monetizedSet?.size) return;
+  for (const server of servers) {
+    if (monetizedSet.has(`${server.ip}:${server.port}`)) server.monetized = true;
   }
 }
 
@@ -621,7 +624,7 @@ async function fetchAndApplyVerifiedIps(servers, allowNetwork) {
 let currentGenerationId = null;
 let unnumberedGenerationSeq = 0;
 
-async function projectUserServerView(sourceServers, settings, isAborted, allowNetwork, modsMetadataCache = null) {
+async function projectUserServerView(sourceServers, settings, isAborted, allowNetwork, modsMetadataCache, monetizedSet) {
   const serversMap = new Map();
   const projected = [];
   for (const s of sourceServers) {
@@ -652,12 +655,13 @@ async function projectUserServerView(sourceServers, settings, isAborted, allowNe
     server.modsVerifiedAt = entry.timestamp;
   }
 
-  // Source records are already tagged, but newly projected favorites are not.
-  // Reuse the independent monetization cache without changing source cache age.
+  // Cached directories skip the source lookup. A null result means the
+  // refresh already tried both providers, so don't retry for favorites.
   const placeholders = projected.filter((server) => server.isFavoritePlaceholder);
   if (placeholders.length > 0) {
-    await fetchAndApplyMonetization(placeholders, allowNetwork);
+    if (monetizedSet === undefined) monetizedSet = await loadMonetizationList(allowNetwork);
     if (isAborted()) return [];
+    applyMonetization(placeholders, monetizedSet);
   }
 
   if (settings?.enableTrustScore !== false) {
@@ -677,13 +681,14 @@ async function fetchDayZServers(arg1, arg2) {
   const isAborted = () => currentGenerationId !== effectiveGenerationId;
   const cancelled = { servers: [], hostedAvailable: false };
 
-  async function finish(source, settings, hostedAvailable, modsMetadataCache = null) {
+  async function finish(source, settings, hostedAvailable, modsMetadataCache, monetizedSet) {
     const servers = await projectUserServerView(
       source,
       settings,
       isAborted,
       hostedAvailable,
       modsMetadataCache,
+      monetizedSet,
     );
     if (isAborted()) return cancelled;
     if (onBatchReceived && servers.length) onBatchReceived(servers, generationId);
@@ -718,13 +723,14 @@ async function fetchDayZServers(arg1, arg2) {
   }
 
   const sourceServers = buildPhonebookServers(hostedData.concat(custom), modsMetadataCache, new Map());
-  await fetchAndApplyMonetization(sourceServers);
+  const monetizedSet = await loadMonetizationList(true);
   if (isAborted()) return cancelled;
+  applyMonetization(sourceServers, monetizedSet);
   if (sourceServers.length > 0) {
     await saveServerCache(sourceServers, isAborted);
   }
   if (isAborted()) return cancelled;
-  return finish(sourceServers, settings, true, modsMetadataCache);
+  return finish(sourceServers, settings, true, modsMetadataCache, monetizedSet);
 }
 
 module.exports = {

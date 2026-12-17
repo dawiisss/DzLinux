@@ -8,10 +8,25 @@ All notable changes to the DzLinux launcher project will be documented in this f
 
 ### Changed
 
+### Fixed
+
+## [2.1.5] - 2026-12-17
+
+### Changed
+
+- **Faster startup.** The Server Browser loads while Steam looks up your profile. It waits for History only when the History-only filter is active.
+- **Background pings.** DzLinux checks favorites first unless you hide them. Each worker takes the next server as soon as its own ping finishes, keeping your configured concurrency limit.
+- **Smoother table updates.** Once a page fills, new replies no longer trigger a full table scan. Sorting reuses unchanged rows, badges and icons. Server and player totals are calculated in one pass.
 - Documented which services the launcher contacts and when repeat Watchlist alerts fire.
+
+### Security
+
+- Updated `semver` to 5.7.3, 6.3.2 and 7.8.6 across the updater and development tools to address a denial-of-service issue in version range parsing ([GHSA-rfgr-cjwv-66j6](https://github.com/advisories/GHSA-rfgr-cjwv-66j6)).
+- Removed the optional Windows packaging dependency that pulled in `glob` 7.2.3. Linux builds now use only `glob` 14.0.6 ([GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g)).
 
 ### Fixed
 
+- The Server Browser now reads the monetization cache at most once per refresh, eliminating duplicate log entries when a favorite is missing from the directory.
 - **Watchlist notifications:** Fixed `Keep watching` watches getting stuck on `"Condition met"` and never re-notifying after their cooldown, on app launch, or after pausing and resuming (while keeping outage-based gating for `"Server back online"` and single-alert pausing for `"Alert once"`). Startup alerts are now buffered until the UI finishes loading so initial in-app notifications are not missed, and desktop notification failures are logged.
 - One-shot alerts now reach the subscribed window even when another watch is edited during the same check. Reading a Watchlist snapshot during startup no longer consumes queued alerts.
 - Watchlist auto-join skips expired checks and checks made before suspend, even when a save finishes after resume.
@@ -23,7 +38,6 @@ All notable changes to the DzLinux launcher project will be documented in this f
 - Default game launches support Flatpak Steam and the desktop Steam handler. Launch diagnostics omit custom game arguments, and custom Proton validates each gaming wrapper, its options, and tuning variables before starting DayZ.
 - When both Steam clients are installed, DzLinux checks which one has DayZ in its libraries. Canceling a launch during log setup prevents the Steam handoff, and rotating Steam logs no longer hides game exits from the launcher.
 - The hosted directory updater preserves the previous list through source outages and limits its Git commit to the directory file. Retrying an older release preserves newer Arch and Flatpak package pins.
-- Removed a Linux-unused Windows packaging dependency that brought in a vulnerable version of `glob`.
 
 ## [2.1.4] - 2026-12-09
 

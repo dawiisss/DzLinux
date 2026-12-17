@@ -7,6 +7,44 @@ const { state } = require("../../src/renderer/state.js");
 const { applyPingResult } = require("../../src/renderer/utils.js");
 const { startBackgroundPinging, refreshServers } = require("../../src/renderer/serverBrowser/serverBrowserRender.js");
 
+test("a slow favorite holds only its own slot and cancellation leaves queued servers untouched", async () => {
+  jest.useFakeTimers();
+  const favorite = { ip: "PLAY.example", port: 2302 };
+  const live = { ip: "192.0.2.10", port: 2302, realPing: 18, _needsRefreshPing: true };
+  const next = { ip: "192.0.2.11", port: 2302 };
+  const last = { ip: "192.0.2.12", port: 2302 };
+  const pending = [];
+  const ping = jest.fn(() => new Promise(resolve => pending.push(resolve)));
+  window.api = { servers: { ping } };
+  state.settings = { queryConcurrency: 2 };
+  state.favoritesSet.add("play.example:2302");
+  state.allServers = [next, last, live, favorite, { ...favorite, ip: "play.example" }];
+  try {
+    const sweep = startBackgroundPinging();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(ping.mock.calls.map(([ip]) => ip)).toEqual([favorite.ip, live.ip]);
+    pending[1]({ ping: 22, players: 2 });
+    await jest.advanceTimersByTimeAsync(0);
+    expect(live.realPing).toBe(22);
+    expect(ping.mock.calls.map(([ip]) => ip)).toEqual([favorite.ip, live.ip, next.ip]);
+    state.bgPing.generation++;
+    pending[0]({ ping: 10 });
+    pending[2]({ ping: 20 });
+    await sweep;
+    await jest.advanceTimersByTimeAsync(400);
+    expect(ping).toHaveBeenCalledTimes(3);
+    expect(favorite.realPing).toBeUndefined();
+    expect(next.realPing).toBeUndefined();
+    expect(last.isPinging).toBeUndefined();
+  } finally {
+    state.bgPing.isRunning = false;
+    state.allServers = [];
+    state.favoritesSet.clear();
+    jest.clearAllTimers();
+    jest.useRealTimers();
+  }
+});
+
 test("shows one canonical server before the Workshop scan finishes and refreshes its badges once", async () => {
   const { refreshLocalModsCache } = require("../../src/renderer/modManager.js");
   const render = jest.fn();

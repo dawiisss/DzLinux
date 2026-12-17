@@ -52,6 +52,36 @@ async function settleQuery() {
   await Promise.resolve();
 }
 
+test("resorting reuses unchanged badges and notices same-size replacements of the mod list", async () => {
+  resolveQuery([{ id: "123", name: "CF" }]);
+  await settleQuery();
+  renderServers();
+  const row = document.getElementById("row-test-server");
+  const badges = row.querySelector(".badges-wrapper");
+  const ping = row.querySelector(".ping-badge");
+  renderServers();
+  expect(row.querySelector(".badges-wrapper")).toBe(badges);
+  expect(row.querySelector(".ping-badge")).toBe(ping);
+  expect(row.querySelector(".col-security").title).toBe("Modded Server");
+  server.mods = [{ id: "456", name: "VPPAdminTools" }];
+  renderServers();
+  expect(row.querySelector(".col-security").title).toContain("Active Moderation");
+});
+
+test("new replies fill remaining slots without scanning the expanded table", () => {
+  const { insertServerRow } = require("../../src/renderer/serverBrowser/serverBrowserRender.js");
+  const tbody = document.getElementById("serverListBody");
+  state.pagination.size = 2;
+  const second = { ...server, ip: "192.0.2.22", id: "second", hasQueriedMods: true };
+  const third = { ...second, ip: "192.0.2.23", id: "third" };
+  const scan = jest.spyOn(tbody, "querySelectorAll");
+  insertServerRow(server);
+  insertServerRow(second);
+  insertServerRow(third);
+  expect(scan).not.toHaveBeenCalled();
+  expect(Array.from(tbody.rows, row => row.id)).toEqual(["row-test-server", "detail-test-server", "row-second"]);
+});
+
 test("completed mods replace the preserved browser loader without another click", async () => {
   const mainRow = document.getElementById("row-test-server");
   const detail = document.getElementById("detail-test-server");

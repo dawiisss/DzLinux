@@ -1,6 +1,6 @@
 {
   "name": "dzlinux",
-  "version": "2.1.4",
+  "version": "2.1.5",
   "description": "DzLinux Server Browser",
   "desktopName": "DzLinux",
   "main": "src/main/main.js",

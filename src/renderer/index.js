@@ -61,11 +61,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   await safeInit("ServerBrowser", initServerBrowser);
   await safeInit("Updater", initUpdater);
   await safeInit("CrashDiagnostic", initCrashDiagnostic);
-  await safeInit("SteamProfile", initSteamProfile);
+  // Steamworks may take up to its request timeout. The server browser
+  // and its controls don't depend on the profile name.
+  void safeInit("SteamProfile", initSteamProfile);
   await safeInit("UIBehavior", initUIBehavior);
 
   // Initial data loads
-  await safeInit("HistoryLoad", loadAndRenderHistory);
+  const historyLoad = safeInit("HistoryLoad", loadAndRenderHistory);
+  if (state.flags.historyOnly) await historyLoad;
   void Promise.resolve()
     .then(() => refreshServers())
     .catch((e) => {

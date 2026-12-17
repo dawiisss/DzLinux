@@ -119,6 +119,49 @@ describe("servers", () => {
   });
 
   describe("fetchDayZServers", () => {
+    test.each(["cached", "downloaded", "unavailable", "offline"])(
+      "shares one monetization lookup between the directory and unlisted favorites (%s)",
+      async mode => {
+        const directory = "/tmp/dzlinux-test-data";
+        const cacheFile = _path.join(directory, "monetization_cache.json");
+        const ips = ["192.0.2.1:2302", "192.0.2.2:2302"];
+        _fs.mkdirSync(directory, { recursive: true });
+        _fs.writeFileSync(_path.join(directory, "settings.json"), JSON.stringify({
+          favorites: [{ ip: "192.0.2.2", port: 2302 }], enableTrustScore: false,
+        }));
+        if (mode === "cached") {
+          _fs.writeFileSync(cacheFile, JSON.stringify({ timestamp: Date.now(), ips }));
+        }
+        const get = jest.fn(async url => {
+          if (mode !== "offline" && url.endsWith("hosted_servers.json")) {
+            return { data: [{ ip: "192.0.2.1", port: 2302 }] };
+          }
+          if (mode === "downloaded" && url.endsWith("monetized_ips.json")) return { data: ips };
+          throw Object.assign(new Error("unavailable"), { response: { status: 403 } });
+        });
+        jest.doMock("axios", () => ({ get }));
+        const { fetchDayZServers } = require("../../src/main/servers");
+        const read = jest.spyOn(_fs.promises, "readFile");
+        const log = jest.spyOn(console, "log").mockImplementation(() => {});
+        try {
+          const { servers } = await fetchDayZServers();
+          expect(read.mock.calls.filter(([file]) => file === cacheFile)).toHaveLength(1);
+          expect(log.mock.calls.filter(([line]) => line.startsWith("Using cached monetization list")))
+            .toHaveLength(mode === "cached" ? 1 : 0);
+          const requests = get.mock.calls.filter(([url]) => !url.endsWith("hosted_servers.json"));
+          expect(requests).toHaveLength({ cached: 0, downloaded: 1, unavailable: 2, offline: 0 }[mode]);
+          expect(servers[0].isFavoritePlaceholder).toBe(true);
+          expect(servers).toHaveLength(mode === "offline" ? 1 : 2);
+          for (const server of servers) {
+            expect(Boolean(server.monetized)).toBe(mode === "cached" || mode === "downloaded");
+          }
+        } finally {
+          read.mockRestore();
+          log.mockRestore();
+        }
+      },
+    );
+
     test.each(["fresh", "rebuilt", "offline"])("applies the newest mod requirements to canonical addresses in a %s directory", async mode => {
       const directory = "/tmp/dzlinux-test-data";
       await _fs.promises.mkdir(directory, { recursive: true });

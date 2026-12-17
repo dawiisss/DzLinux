@@ -73,6 +73,7 @@ export function updatePingCell(pingCell, server, isFavoritesView = false) {
 
 export function setServerRowExpanded(row, expanded) {
   if (!row) return;
+  row._presentation = null;
   row.classList.toggle("expanded", expanded);
   const button = row.querySelector(".mod-details-toggle");
   if (!button) return;
@@ -92,12 +93,29 @@ function updateWorkshopToggle(row, server) {
   setServerRowExpanded(row, expanded);
 }
 
+// Pings update the same model in place. Snapshot the fields shown in the row
+// so a resort can move unchanged rows without rebuilding their cells and icons.
+// Workshop queries replace the mods array, including for same-size changes.
+function rowPresentation(server, isFavoritesView, isFav) {
+  return [
+    server.id, server.ip, server.port, server.name, server.originalIndex,
+    server.players, server.maxPlayers, server.realPing, server.ping, server.failedPing,
+    server.mods, server.mods?.length, server.hasQueriedMods, server.modQueryFailed,
+    server.modded, server.verifiedCommunity, server.monetized, server.country,
+    server.thirdPerson, server.time, server.map, server.password,
+    isFavoritesView, isFav, state.expandedServerId === server.id,
+  ];
+}
+
 export function updateServerRowPresentation(tr, server, isFavoritesView = false) {
   if (!tr || !server) return;
   tr._serverModel = server;
 
-  const serverKey = favoriteKey(server.ip, server.port) || `${server.ip}:${server.port}`;
+  const serverKey = server._favKey || favoriteKey(server.ip, server.port);
   const isFav = Boolean(state.favoritesSet?.has(serverKey));
+  const previous = tr._presentation;
+  const next = rowPresentation(server, isFavoritesView, isFav);
+  if (previous && next.every((value, i) => value === previous[i])) return;
   const hasMods = Boolean(server.mods && server.mods.length > 0);
   const canExpand = Boolean(hasMods || server.modded);
 
@@ -186,10 +204,12 @@ export function updateServerRowPresentation(tr, server, isFavoritesView = false)
 
   const ipCell = tr.querySelector(".ip-cell");
   if (ipCell && ipCell.firstChild && ipCell.firstChild.nodeType === Node.TEXT_NODE) {
-    if (ipCell.firstChild.nodeValue !== serverKey) {
-      ipCell.firstChild.nodeValue = serverKey;
+    const address = formatAddress(server.ip, server.port);
+    if (ipCell.firstChild.nodeValue !== address) {
+      ipCell.firstChild.nodeValue = address;
     }
   }
+  tr._presentation = next;
 }
 
 function updateVisibleModRows(server) {
@@ -719,7 +739,7 @@ function buildActionCell(tr, server, isFavoritesView) {
 }
 
 export function buildServerRow(server, isFavoritesView = false) {
-  const serverKey = favoriteKey(server.ip, server.port) || `${server.ip}:${server.port}`;
+  const serverKey = server._favKey || favoriteKey(server.ip, server.port);
   const isFav = Boolean(state.favoritesSet?.has(serverKey));
   const rowSuffix = server.id || serverKey.replace(/[^a-zA-Z0-9]/g, "-");
   const metaCellId = isFavoritesView
@@ -729,6 +749,7 @@ export function buildServerRow(server, isFavoritesView = false) {
     ? `fav-ping-cell-${server.id}`
     : `ping-cell-${rowSuffix}`;
 
+  if (server.realPing >= 0 && !server.failedPing) void loadServerMods(server);
   const hasMods = server.mods && server.mods.length > 0;
   const canExpand = hasMods || server.modded;
 
@@ -822,8 +843,8 @@ export function buildServerRow(server, isFavoritesView = false) {
   tr.appendChild(tdMetadata);
   tr.appendChild(tdIp);
   tr.appendChild(tdAction);
-  if (server.realPing >= 0 && !server.failedPing) void loadServerMods(server);
   updateWorkshopToggle(tr, server);
+  tr._presentation = rowPresentation(server, isFavoritesView, isFav);
 
   return tr;
 }

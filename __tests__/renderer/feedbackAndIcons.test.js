@@ -12,6 +12,23 @@ describe("app-icon security and rendering", () => {
     document.body.innerHTML = "";
   });
 
+  test("moving an icon reuses its SVG and detached attribute changes still render", () => {
+    const icon = document.createElement("app-icon");
+    icon.setAttribute("name", "shield");
+    document.body.append(icon);
+    const svg = icon.querySelector("svg");
+    expect(svg).not.toBeNull();
+    icon.remove();
+    document.body.append(icon);
+    expect(icon.querySelector("svg")).toBe(svg);
+    icon.remove();
+    icon.setAttribute("stroke", "red");
+    document.body.append(icon);
+    expect(icon.querySelector("svg").getAttribute("stroke")).toBe("red");
+    icon.setAttribute("name", "invalid");
+    expect(icon.children).toHaveLength(0);
+  });
+
   test("ignores prototype properties like constructor and toString", () => {
     for (const badName of ["constructor", "toString", "__proto__", "hasOwnProperty"]) {
       const el = document.createElement("app-icon");

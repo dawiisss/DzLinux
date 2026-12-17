@@ -193,18 +193,15 @@ export function renderServers() {
   }
 
   const existingRows = new Map();
-  tbody
-    .querySelectorAll("tr.skeleton-row, tr:not(.server-row):not(.detail-row)")
-    .forEach((tr) => tr.remove());
-  tbody.querySelectorAll("tr.server-row").forEach((tr) => {
-    const match = tr.id.match(/^row-(.+)$/);
-    if (match) existingRows.set(match[1], tr);
-  });
-  const existingDetail = tbody.querySelector("tr.detail-row");
-  if (existingDetail) {
-    if (!state.expandedServerId || existingDetail.id !== `detail-${state.expandedServerId}`) {
-       existingDetail.remove();
+  // Only inspect direct children. A detail can contain a large Workshop list.
+  for (let tr = tbody.firstElementChild; tr;) {
+    const next = tr.nextElementSibling;
+    if (tr.classList.contains("server-row")) {
+      existingRows.set(tr.id.slice("row-".length), tr);
+    } else if (!state.expandedServerId || tr.id !== `detail-${state.expandedServerId}`) {
+      tr.remove();
     }
+    tr = next;
   }
 
   let prevTr = null;
@@ -230,7 +227,7 @@ export function renderServers() {
       }
       if (insertAfterNode.nextSibling !== tr) insertAfterNode.after(tr);
     } else {
-      const firstRow = tbody.querySelector("tr.server-row");
+      const firstRow = tbody.firstElementChild;
       if (firstRow) {
         if (firstRow !== tr) tbody.insertBefore(tr, firstRow);
       } else {

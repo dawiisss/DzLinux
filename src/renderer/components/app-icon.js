@@ -145,22 +145,41 @@ const icons = {
   }
 };
 
+// Cache only the fixed artwork. Each instance gets its own SVG and styling.
+const templates = new Map();
+
+function iconTemplate(name, data) {
+  if (!templates.has(name)) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    svg.setAttribute("viewBox", data.viewBox || "0 0 24 24");
+    svg.setAttribute("stroke-linecap", data.strokeLinecap || "round");
+    svg.setAttribute("stroke-linejoin", data.strokeLinejoin || "round");
+    svg.innerHTML = data.paths;
+    templates.set(name, svg);
+  }
+  return templates.get(name);
+}
+
 class AppIcon extends HTMLElement {
   static get observedAttributes() {
     return ["name", "fill", "stroke", "stroke-width"];
   }
 
   connectedCallback() {
-    this.render();
+    // Moving an existing server row reconnects every icon in it.
+    if (!this._rendered) this.render();
   }
 
   attributeChangedCallback(name, oldValue, newValue) {
     if (oldValue !== newValue) {
-      this.render();
+      this._rendered = false;
+      if (this.isConnected) this.render();
     }
   }
 
   render() {
+    this._rendered = true;
     const name = this.getAttribute("name");
     if (!name || !Object.hasOwn(icons, name)) {
       this.replaceChildren();
@@ -168,15 +187,10 @@ class AppIcon extends HTMLElement {
     }
     const iconData = icons[name];
 
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    svg.setAttribute("viewBox", iconData.viewBox || "0 0 24 24");
+    const svg = iconTemplate(name, iconData).cloneNode(true);
     svg.setAttribute("fill", this.getAttribute("fill") || iconData.fill || "none");
     svg.setAttribute("stroke", this.getAttribute("stroke") || iconData.stroke || "currentColor");
     svg.setAttribute("stroke-width", this.getAttribute("stroke-width") || iconData.strokeWidth || "2");
-    svg.setAttribute("stroke-linecap", iconData.strokeLinecap || "round");
-    svg.setAttribute("stroke-linejoin", iconData.strokeLinejoin || "round");
-    svg.innerHTML = iconData.paths;
     this.replaceChildren(svg);
   }
 }
