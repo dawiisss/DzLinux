@@ -1,6 +1,6 @@
 # Maintainer: DzLinux Team <dawiisss@github.com>
 pkgname=dzlinux-bin
-pkgver=2.1.4
+pkgver=2.1.5
 pkgrel=1
 pkgdesc="A high-performance DayZ Server Browser and Mod Manager for Linux."
 arch=('x86_64')
@@ -10,7 +10,7 @@ depends=('libxss' 'nss' 'gtk3' 'libnotify' 'xdg-utils')
 provides=('dzlinux')
 conflicts=('dzlinux')
 source=("https://github.com/dawiisss/DzLinux/releases/download/v${pkgver}/dzlinux-${pkgver}.tar.gz")
-sha256sums=('8b2614fc0c477e8ad9721491fee93e5b8c1e215763acb9c53c221f03875949b3')
+sha256sums=('beb81bbb3e9328f7089c0590b0cba416c7520aa719284f240b2323fc54b836f8')
 
 package() {
   install -d "${pkgdir}/opt/dzlinux"
