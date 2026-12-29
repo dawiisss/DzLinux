@@ -103,6 +103,7 @@
           id="sidebar-tab-browser"
           class="active"
           aria-label="Server Browser Tab"
+          aria-current="page"
         >
           <app-icon
             name="globe"
@@ -192,7 +193,9 @@
         <span id="sidebarSteamUsername" class="steam-profile-name"></span>
         <button
           id="sidebar-toggle"
+          type="button"
           class="sidebar-toggle"
+          aria-label="Toggle sidebar"
           title="Toggle sidebar"
         >
           <app-icon
@@ -215,7 +218,12 @@
       </div>
 
       <div id="tabs">
-        <button id="tab-browser" class="active" aria-label="Server Browser Tab">
+        <button
+          id="tab-browser"
+          class="active"
+          aria-label="Server Browser Tab"
+          aria-current="page"
+        >
           Server Browser
         </button>
         <button id="tab-mods" aria-label="Mod Manager Tab">Mod Manager</button>
@@ -263,6 +271,23 @@
               class="search-input"
               placeholder="Search servers by name or IP..."
             />
+            <button
+              type="button"
+              id="clearSearchBtn"
+              class="search-clear-btn"
+              aria-label="Clear search"
+              title="Clear search"
+              hidden
+            >
+              <app-icon
+                name="x"
+                style="width: 0.9rem; height: 0.9rem"
+                stroke-width="2.2"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              ></app-icon>
+            </button>
           </div>
 
           <div class="refresh-group flex gap-2 items-center">
@@ -298,7 +323,10 @@
               Direct Join
             </button>
             <button
+              type="button"
               aria-label="Toggle Filter Menu"
+              aria-expanded="true"
+              aria-controls="filterOptionsBar"
               id="toggleFiltersBtn"
               class="btn btn-outline"
               style="
@@ -306,16 +334,24 @@
                 display: inline-flex;
                 align-items: center;
                 justify-content: center;
+                gap: 6px;
               "
               title="Toggle Filter Menu"
             >
               <app-icon
-                name="settings"
+                name="sliders"
                 style="width: 1.1rem; height: 1.1rem"
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
+              <span
+                id="activeFiltersBadge"
+                class="filter-count-badge"
+                aria-live="polite"
+                hidden
+              ></span>
             </button>
             <button
               id="refreshServersBtn"
@@ -350,7 +386,7 @@
           <div class="filter-group">
             <span class="filter-label">Perspective:</span>
             <button class="filter-pill active" id="filter-persp-all">
-              ALL
+              All
             </button>
             <button class="filter-pill" id="filter-persp-1pp">1PP</button>
             <button class="filter-pill" id="filter-persp-3pp">3PP</button>
@@ -695,83 +731,34 @@
 
       <!-- MOD MANAGER TAB -->
       <div id="mods" class="tab-content">
-        <div
-          class="browser-toolbar"
-          style="
-            margin-bottom: 15px;
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 10px 20px;
-          "
-        >
-          <div class="flex items-center gap-5">
-            <h1
-              style="
-                font-size: 1.1rem;
-                margin: 0;
-                text-transform: uppercase;
-                letter-spacing: 1.5px;
-                color: var(--accent);
-              "
-            >
+        <section class="card page-toolbar mods-toolbar" aria-labelledby="modsTitle">
+          <div class="mods-toolbar-left">
+            <h2 id="modsTitle" class="page-toolbar-title">
+              <app-icon
+                name="cube"
+                style="width: 1.2rem; height: 1.2rem; color: var(--accent)"
+                stroke-width="2"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              ></app-icon>
               Local Workshop Storage
-            </h1>
-            <div
-              style="
-                display: flex;
-                gap: 20px;
-                border-left: 1px solid var(--border);
-                padding-left: 20px;
-              "
-            >
+            </h2>
+            <div class="mods-toolbar-stats">
               <div class="flex items-baseline gap-2">
-                <span
-                  style="
-                    font-size: 1.3rem;
-                    color: var(--accent);
-                    font-family: &quot;Share Tech Mono&quot;, monospace;
-                    font-weight: 700;
-                  "
-                  id="totalModsCount"
-                  >0</span
-                >
-                <span
-                  style="
-                    font-size: 0.7rem;
-                    font-weight: 700;
-                    color: var(--text-muted);
-                    text-transform: uppercase;
-                  "
-                  >Mods Detected</span
-                >
+                <span class="mods-stat-value mods-stat-accent" id="totalModsCount">0</span>
+                <span class="mods-stat-label">Mods Detected</span>
               </div>
               <div class="flex items-baseline gap-2">
-                <span
-                  style="
-                    font-size: 1.3rem;
-                    color: var(--accent-green);
-                    font-family: &quot;Share Tech Mono&quot;, monospace;
-                    font-weight: 700;
-                  "
-                  id="totalModsSize"
-                  >0.0 GB</span
-                >
-                <span
-                  style="
-                    font-size: 0.7rem;
-                    font-weight: 700;
-                    color: var(--text-muted);
-                    text-transform: uppercase;
-                  "
-                  >Storage</span
-                >
+                <span class="mods-stat-value mods-stat-green" id="totalModsSize">0.0 GB</span>
+                <span class="mods-stat-label">Storage</span>
               </div>
             </div>
           </div>
-          <div style="display: flex; gap: 8px">
+          <div class="page-toolbar-actions">
             <button
               id="refreshModsBtn"
+              type="button"
               class="btn btn-outline"
               style="
                 padding: 8px 15px;
@@ -787,11 +774,13 @@
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
               Re-scan Local Storage
             </button>
             <button
               id="checkDepsBtn"
+              type="button"
               class="btn btn-outline"
               style="
                 padding: 8px 15px;
@@ -807,26 +796,15 @@
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
               Check Dependencies
             </button>
           </div>
-        </div>
+        </section>
 
         <!-- NEW: Mod Storage Allocator Map -->
-        <div
-          class="storage-map-container"
-          style="
-            background: var(--bg-panel);
-            backdrop-filter: var(--glass-blur);
-            border: 1px solid var(--border);
-            border-left: 3px solid var(--accent);
-            padding: 15px 20px;
-            margin-bottom: 15px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
-            border-radius: 8px;
-          "
-        >
+        <div class="storage-map-container">
           <div
             class="flex justify-between text-xs font-bold text-muted uppercase mb-2"
           >
@@ -837,82 +815,28 @@
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
               Storage Allocation Telemetry
             </span>
-            <span
-              id="diskSpaceReadout"
-              style="
-                font-family: &quot;Share Tech Mono&quot;, monospace;
-                color: var(--accent-green);
-                text-shadow: 0 0 5px rgba(46, 196, 182, 0.5);
-              "
+            <span id="diskSpaceReadout" class="storage-map-readout"
               >Calculating...</span
             >
           </div>
-          <div
-            style="
-              width: 100%;
-              height: 24px;
-              background: rgba(0, 0, 0, 0.4);
-              border: 1px solid var(--border);
-              display: flex;
-              position: relative;
-              overflow: hidden;
-              border-radius: 6px;
-            "
-          >
+          <div class="storage-map-track">
             <!-- Grid overlay for segmented look -->
-            <div
-              style="
-                position: absolute;
-                top: 0;
-                left: 0;
-                right: 0;
-                bottom: 0;
-                background: repeating-linear-gradient(
-                  90deg,
-                  transparent,
-                  transparent 4px,
-                  rgba(0, 0, 0, 0.8) 4px,
-                  rgba(0, 0, 0, 0.8) 6px
-                );
-                z-index: 10;
-                pointer-events: none;
-              "
-            ></div>
+            <div class="storage-map-grid"></div>
             <div
               id="storageMapUsed"
-              style="
-                width: 0%;
-                background: linear-gradient(
-                  90deg,
-                  rgba(var(--accent-rgb), 0.5),
-                  var(--accent)
-                );
-                transition: width 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-                position: relative;
-              "
+              class="storage-map-used"
+              style="width: 0%"
             ></div>
             <div
               id="storageMapMods"
-              style="
-                width: 0%;
-                background: linear-gradient(
-                  90deg,
-                  rgba(var(--accent-green-rgb), 0.5),
-                  var(--accent-green)
-                );
-                transition: width 0.8s cubic-bezier(0.16, 1, 0.3, 1);
-                box-shadow: 0 0 10px rgba(var(--accent-green-rgb), 0.5);
-                position: relative;
-                z-index: 5;
-              "
+              class="storage-map-mods"
+              style="width: 0%"
             ></div>
-            <div
-              id="storageMapFree"
-              style="flex: 1; background: transparent"
-            ></div>
+            <div id="storageMapFree" style="flex: 1; background: transparent"></div>
           </div>
           <div
             class="flex gap-4 mt-2 text-dim font-mono uppercase tracking-wide"
@@ -974,10 +898,47 @@
           style="display: none; margin-bottom: 15px"
         ></div>
 
+        <!-- Installed Mods Search & Count Bar -->
+        <div class="mods-search-bar">
+          <div class="search-wrapper">
+            <input
+              type="text"
+              id="modSearchInput"
+              aria-label="Search installed mods by name, author, or Workshop ID"
+              class="search-input"
+              placeholder="Search installed mods by name, author, or Workshop ID..."
+            />
+            <button
+              type="button"
+              id="clearModSearchBtn"
+              class="search-clear-btn"
+              aria-label="Clear mod search"
+              title="Clear mod search"
+              hidden
+            >
+              <app-icon
+                name="x"
+                style="width: 0.9rem; height: 0.9rem"
+                stroke-width="2.2"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              ></app-icon>
+            </button>
+          </div>
+          <span
+            id="modsResultCount"
+            class="mods-result-count"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></span>
+        </div>
+
         <!-- Mods Management Table -->
         <div class="table-card">
           <div class="table-scroll">
-            <table class="server-table">
+            <table class="server-table mods-table">
               <thead>
                 <tr>
                   <th style="width: 40px; text-align: center">
@@ -987,13 +948,30 @@
                       stroke-width="2"
                       fill="none"
                       stroke="currentColor"
+                      aria-hidden="true"
                     ></app-icon>
                   </th>
-                  <th>Modification Name</th>
-                  <th style="width: 160px">Workshop ID</th>
-                  <th style="width: 130px">Size on Disk</th>
-                  <th style="width: 180px">Last Modified Date</th>
-                  <th style="width: 250px; text-align: right">
+                  <th class="mod-sortable sort-active" id="mod-th-name" scope="col" aria-sort="ascending">
+                    <button class="table-text-button" type="button">
+                      Modification Name<span class="sort-indicator" aria-hidden="true">▲</span>
+                    </button>
+                  </th>
+                  <th class="mod-sortable" id="mod-th-id" scope="col" style="width: 160px">
+                    <button class="table-text-button" type="button">
+                      Workshop ID<span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th class="mod-sortable" id="mod-th-size" scope="col" style="width: 130px">
+                    <button class="table-text-button" type="button">
+                      Size on Disk<span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th class="mod-sortable" id="mod-th-modified" scope="col" style="width: 180px">
+                    <button class="table-text-button" type="button">
+                      Last Modified Date<span class="sort-indicator" aria-hidden="true"></span>
+                    </button>
+                  </th>
+                  <th style="width: 250px; text-align: right" scope="col">
                     Storage Management
                   </th>
                 </tr>
@@ -1052,6 +1030,7 @@
             </span>
             <select
               id="loadoutSelect"
+              aria-label="Select Mod Loadout"
               class="form-input"
               style="
                 flex: 1;
@@ -1093,7 +1072,7 @@
                 fill="none"
                 stroke="currentColor"
               ></app-icon>
-              SAVE
+              Save
             </button>
             <button
               id="deleteLoadoutBtn"
@@ -1229,23 +1208,37 @@
         class="tab-content"
         style="padding: 20px; overflow-y: auto"
       >
-        <!-- System Compatibility Checklist Card -->
-        <div
-          class="card"
-          style="margin-bottom: 20px; border: 1px solid var(--border); background: var(--bg-card); border-radius: 6px; padding: 16px;"
+        <section
+          class="card page-toolbar diagnostics-toolbar"
+          aria-labelledby="diagnosticsTitle"
         >
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
-            <h3 style="margin: 0; display: flex; align-items: center; gap: 8px; font-size: 1.1rem; color: var(--text-bright);">
-              <app-icon name="wrench"></app-icon> System Compatibility & Environment Check
-            </h3>
+          <div class="diagnostics-toolbar-heading">
+            <h2 id="diagnosticsTitle" class="page-toolbar-title">
+              <app-icon
+                name="wrench"
+                style="width: 1.2rem; height: 1.2rem; color: var(--accent)"
+                stroke-width="2"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              ></app-icon>
+              System Compatibility & Environment Check
+            </h2>
+          </div>
+          <div class="page-toolbar-actions">
             <button
               id="btnRunSystemCheck"
+              type="button"
               class="btn btn-outline"
               aria-label="Run System Check"
             >
-              <app-icon name="rotate-ccw"></app-icon> Run System Check
+              <app-icon name="rotate-ccw" aria-hidden="true"></app-icon> Run System Check
             </button>
           </div>
+        </section>
+
+        <!-- System Compatibility Checklist Card -->
+        <div class="card diagnostics-checklist-card">
           <div
             id="systemCheckContainer"
             style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; min-width: 0;"
@@ -1336,46 +1329,38 @@
 
       <div
         id="settings"
-        class="tab-content"
-        style="padding: 20px; overflow-y: auto"
+        class="tab-content settings-page"
       >
-        <div
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-          "
+        <section
+          class="card page-toolbar settings-sticky-header"
+          aria-labelledby="settingsTitle"
         >
-          <h2
-            style="
-              margin: 0;
-              color: var(--accent);
-              display: inline-flex;
-              align-items: center;
-              gap: 8px;
-            "
-          >
-            <app-icon
-              name="settings"
-              style="width: 1.2rem; height: 1.2rem"
-              stroke-width="2"
-              fill="none"
-              stroke="currentColor"
-            ></app-icon>
-            Settings
-          </h2>
-          <div style="display: flex; gap: 12px">
+          <div class="settings-header-left">
+            <h2 id="settingsTitle" class="page-toolbar-title">
+              <app-icon
+                name="settings"
+                style="width: 1.2rem; height: 1.2rem; color: var(--accent)"
+                stroke-width="2"
+                fill="none"
+                stroke="currentColor"
+                aria-hidden="true"
+              ></app-icon>
+              Settings
+            </h2>
+            <span
+              id="settingsSaveStatus"
+              class="settings-save-status"
+              data-status="saved"
+              role="status"
+              aria-live="polite"
+            >All changes saved</span>
+          </div>
+          <div class="page-toolbar-actions">
             <button
               id="resetSettingsBtn"
-              class="btn btn-outline"
-              style="
-                color: #ff5a5f;
-                border-color: #ff5a5f;
-                display: inline-flex;
-                align-items: center;
-                gap: 6px;
-              "
+              type="button"
+              class="btn btn-danger"
+              style="display: inline-flex; align-items: center; gap: 6px"
             >
               <app-icon
                 name="alert"
@@ -1383,11 +1368,13 @@
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
               Reset to Defaults
             </button>
             <button
               id="saveSettingsBtn"
+              type="button"
               class="btn"
               style="display: inline-flex; align-items: center; gap: 6px"
             >
@@ -1397,15 +1384,16 @@
                 stroke-width="2"
                 fill="none"
                 stroke="currentColor"
+                aria-hidden="true"
               ></app-icon>
-              SAVE Settings
+              Save Settings
             </button>
           </div>
-        </div>
+        </section>
 
-        <div class="settings-grid" style="grid-template-columns: 1fr 1fr 1fr">
+        <div class="settings-grid">
           <!-- Appearance Card -->
-          <div class="settings-card" style="grid-column: 1; grid-row: 1">
+          <div class="settings-card">
             <h3 style="display: inline-flex; align-items: center; gap: 8px">
               <app-icon
                 name="palette"
@@ -1498,7 +1486,7 @@
           </div>
 
           <!-- Mod Card -->
-          <div class="settings-card" style="grid-column: 2; grid-row: 2">
+          <div class="settings-card">
             <h3 style="display: inline-flex; align-items: center; gap: 8px">
               <app-icon
                 name="folder"
@@ -1526,7 +1514,7 @@
           </div>
 
           <!-- Network Card -->
-          <div class="settings-card" style="grid-column: 1; grid-row: 2">
+          <div class="settings-card">
             <h3 style="display: inline-flex; align-items: center; gap: 8px">
               <app-icon
                 name="globe"
@@ -1625,7 +1613,7 @@
           </div>
 
           <!-- Launch Card -->
-          <div class="settings-card" style="grid-column: 2; grid-row: 1">
+          <div class="settings-card">
             <h3 style="display: inline-flex; align-items: center; gap: 8px">
               <app-icon
                 name="play"
@@ -1754,10 +1742,7 @@
           </div>
 
           <!-- Performance Card -->
-          <div
-            class="settings-card"
-            style="grid-column: 3; grid-row: 1 / span 2"
-          >
+          <div class="settings-card">
             <h3 style="display: inline-flex; align-items: center; gap: 8px">
               <app-icon
                 name="settings"
@@ -1934,10 +1919,10 @@
     </footer>
 
     <!-- Modal for Mods Verification Checklist -->
-    <div id="modModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
+    <div id="modModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modModalTitle" style="display: none">
       <div class="modal-box">
         <div class="modal-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 8px">
+          <h2 id="modModalTitle" style="display: inline-flex; align-items: center; gap: 8px">
             <app-icon
               name="cube"
               style="width: 1.2rem; height: 1.2rem"
@@ -1988,13 +1973,14 @@
     </div>
 
     <!-- Modal for Direct Connect -->
-    <div id="directConnectModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
+    <div id="directConnectModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="directConnectModalTitle" style="display: none">
       <div
         class="modal-box"
         style="border-color: var(--accent); max-width: 450px"
       >
         <div class="modal-header">
           <h2
+            id="directConnectModalTitle"
             style="
               color: var(--accent);
               display: inline-flex;
@@ -2041,7 +2027,7 @@
           style="display: flex; justify-content: flex-end; gap: 15px"
         >
           <button id="directConnectCancelBtn" class="btn btn-outline">
-            CANCEL
+            Cancel
           </button>
           <button id="directConnectBtn" class="btn">Connect Now</button>
         </div>
@@ -2049,10 +2035,11 @@
     </div>
 
     <!-- Modal for Auto-Updater Alerts -->
-    <div id="updateModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
+    <div id="updateModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="updateModalTitle" style="display: none">
       <div class="modal-box" style="border-color: var(--accent)">
         <div class="modal-header" style="background: rgba(46, 196, 182, 0.1)">
           <h2
+            id="updateModalTitle"
             style="
               color: var(--accent);
               display: inline-flex;
@@ -2140,10 +2127,10 @@
     </div>
 
     <!-- Modal for About & Acknowledgments -->
-    <div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
+    <div id="confirmModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="confirmModalTitle" style="display: none">
       <div class="modal-box" style="max-width: 480px">
         <div class="modal-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 8px">
+          <h2 id="confirmModalTitle" style="display: inline-flex; align-items: center; gap: 8px">
             <app-icon
               name="info"
               style="width: 1.2rem; height: 1.2rem"
@@ -2159,20 +2146,20 @@
         </div>
         <div class="modal-actions">
           <button id="confirmModalCancelBtn" class="btn btn-outline">
-            CANCEL
+            Cancel
           </button>
           <button id="confirmModalOkBtn" class="btn">Confirm</button>
         </div>
       </div>
     </div>
 
-    <div id="aboutModal" class="modal-overlay" role="dialog" aria-modal="true" style="display: none">
+    <div id="aboutModal" class="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="aboutModalTitle" style="display: none">
       <div
         class="modal-box"
         style="border-color: var(--accent); max-width: 600px"
       >
         <div class="modal-header">
-          <h2 style="color: var(--accent)">About DzLinux</h2>
+          <h2 id="aboutModalTitle" style="color: var(--accent)">About DzLinux</h2>
         </div>
         <div class="modal-body" style="max-height: 60vh; overflow-y: auto">
           <p
@@ -2395,7 +2382,7 @@
         </div>
         <div class="modal-actions">
           <button id="crashDiagnosticCloseBtn" class="btn btn-outline">
-            CLOSE
+            Close
           </button>
           <button
             id="crashDiagnosticCopyBtn"

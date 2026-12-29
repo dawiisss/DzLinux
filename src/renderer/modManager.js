@@ -3,6 +3,117 @@ import { escapeHtml } from "./utils.js";
 import { showToast, copyToClipboard } from "./feedback.js";
 
 let modScanRequestGeneration = 0;
+let modFilterQuery = "";
+let modSort = { column: "name", direction: "asc" };
+let lastModSnapshot = null;
+
+function getModModifiedMs(mod) {
+  if (!mod?.lastModified) return 0;
+  const ts = new Date(mod.lastModified).getTime();
+  return Number.isFinite(ts) && ts > 0 ? ts : 0;
+}
+
+function getFilteredAndSortedMods(mods) {
+  const query = modFilterQuery.trim().toLowerCase();
+  const filtered = query
+    ? mods.filter((mod) => {
+        const name = String(mod.name || "").toLowerCase();
+        const id = String(mod.id || "").toLowerCase();
+        const author = String(mod.author || "").toLowerCase();
+        return name.includes(query) || id.includes(query) || author.includes(query);
+      })
+    : [...mods];
+
+  const dir = modSort.direction === "asc" ? 1 : -1;
+  filtered.sort((a, b) => {
+    let cmp = 0;
+    if (modSort.column === "size") {
+      cmp = (a.sizeMB || 0) - (b.sizeMB || 0);
+    } else if (modSort.column === "modified") {
+      cmp = getModModifiedMs(a) - getModModifiedMs(b);
+    } else if (modSort.column === "id") {
+      const aNum = /^\d+$/.test(String(a.id || "")) ? Number(a.id) : NaN;
+      const bNum = /^\d+$/.test(String(b.id || "")) ? Number(b.id) : NaN;
+      if (Number.isFinite(aNum) && Number.isFinite(bNum)) {
+        cmp = aNum - bNum;
+      } else {
+        cmp = String(a.id || "").localeCompare(String(b.id || ""));
+      }
+    } else {
+      cmp = String(a.name || "").localeCompare(String(b.name || ""), undefined, {
+        sensitivity: "base",
+      });
+    }
+    if (cmp !== 0) return cmp * dir;
+    return String(a.name || "").localeCompare(String(b.name || ""), undefined, {
+      sensitivity: "base",
+    });
+  });
+
+  return filtered;
+}
+
+function updateModSortHeaders() {
+  document.querySelectorAll(".mods-table th.mod-sortable").forEach((header) => {
+    const field = header.id.replace("mod-th-", "");
+    const active = field === modSort.column;
+    const ascending = modSort.direction === "asc";
+    header.classList.toggle("sort-active", active);
+    if (active) {
+      header.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+    } else {
+      header.removeAttribute("aria-sort");
+    }
+    const indicator = header.querySelector(".sort-indicator");
+    if (indicator) {
+      indicator.textContent = active ? (ascending ? "▲" : "▼") : "";
+    }
+  });
+}
+
+function updateModSearchControls(visibleCount, totalCount) {
+  const clearBtn = document.getElementById("clearModSearchBtn");
+  if (clearBtn) {
+    clearBtn.hidden = modFilterQuery.length === 0;
+  }
+  const countEl = document.getElementById("modsResultCount");
+  if (countEl) {
+    const hasQuery = modFilterQuery.trim().length > 0;
+    if (hasQuery && totalCount > 0) {
+      countEl.textContent = `Showing ${visibleCount} of ${totalCount} mods`;
+      countEl.hidden = false;
+    } else {
+      countEl.textContent = "";
+      countEl.hidden = true;
+    }
+  }
+}
+
+export function setModFilterQuery(query) {
+  modFilterQuery = String(query || "");
+  const input = document.getElementById("modSearchInput");
+  if (input && input.value !== modFilterQuery) {
+    input.value = modFilterQuery;
+  }
+  renderInstalledModsTable(lastModSnapshot);
+}
+
+export function handleModSort(column) {
+  if (modSort.column === column) {
+    modSort.direction = modSort.direction === "asc" ? "desc" : "asc";
+  } else {
+    modSort.column = column;
+    modSort.direction = column === "size" || column === "modified" ? "desc" : "asc";
+  }
+  updateModSortHeaders();
+  renderInstalledModsTable(lastModSnapshot);
+}
+
+export function resetModViewState() {
+  modFilterQuery = "";
+  modSort = { column: "name", direction: "asc" };
+  lastModSnapshot = null;
+}
 
 export async function refreshLocalModsCache(options = {}) {
   const reqGen = ++modScanRequestGeneration;
@@ -248,255 +359,8 @@ export async function loadInstalledMods(options = {}) {
       });
   }
 
-  if (state.localMods.length === 0) {
-    tbody.replaceChildren();
-    const tr = document.createElement("tr");
-    const td = document.createElement("td");
-    td.colSpan = 6;
-    td.className = "empty-state-msg";
-    td.style.padding = "30px";
-
-    if (snapshot.status === "unavailable") {
-      if (snapshot.reason === "permission-denied") {
-        td.textContent =
-          "Workshop folder could not be read (permission denied). Check folder permissions and retry. ";
-        const retryBtn = document.createElement("button");
-        retryBtn.className = "btn btn-outline btn-sm";
-        retryBtn.textContent = "Retry";
-        retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
-        td.appendChild(retryBtn);
-      } else if (snapshot.reason === "io-error") {
-        td.textContent =
-          "Workshop folder could not be scanned due to a filesystem error. ";
-        const retryBtn = document.createElement("button");
-        retryBtn.className = "btn btn-outline btn-sm";
-        retryBtn.textContent = "Retry";
-        retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
-        td.appendChild(retryBtn);
-      } else if (snapshot.reason === "not-found") {
-        td.textContent =
-          "Configured Workshop folder was not found. Verify target Workshop folder in Settings.";
-      } else {
-        td.textContent =
-          "No installed Workshop mods detected. Define target Workshop folder in Settings.";
-      }
-    } else {
-      td.textContent =
-        "No installed Workshop mods detected. Define target Workshop folder in Settings.";
-    }
-    tr.appendChild(td);
-    tbody.appendChild(tr);
-    return;
-  }
-
-  tbody.replaceChildren();
-  if (snapshot.stale || snapshot.status === "partial") {
-    const noticeTr = document.createElement("tr");
-    const noticeTd = document.createElement("td");
-    noticeTd.colSpan = 6;
-    noticeTd.style.padding = "10px 16px";
-    noticeTd.style.color = "#ffb703";
-    noticeTd.style.fontSize = "0.82rem";
-    noticeTd.textContent = snapshot.stale
-      ? "Showing last known Workshop snapshot (latest scan could not complete). "
-      : "Partial Workshop scan: some mod files or metadata could not be read. ";
-    const retryBtn = document.createElement("button");
-    retryBtn.className = "btn btn-outline btn-sm";
-    retryBtn.textContent = "Retry";
-    retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
-    noticeTd.appendChild(retryBtn);
-    noticeTr.appendChild(noticeTd);
-    tbody.appendChild(noticeTr);
-  }
-  state.localMods.forEach((mod) => {
-    const tr = document.createElement("tr");
-
-    const tdCheck = document.createElement("td");
-    tdCheck.style.textAlign = "center";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.className = "mod-select-checkbox";
-    checkbox.dataset.modId = mod.id;
-    checkbox.setAttribute("aria-label", `Select ${mod.name} for actions`);
-    checkbox.title = `Select ${mod.name} for actions`;
-    tdCheck.appendChild(checkbox);
-
-    const tdName = document.createElement("td");
-    tdName.id = `mod-name-cell-${mod.id}`;
-    let nameHTML = `<div style="font-weight: 600;">${escapeHtml(mod.name)}</div>`;
-    if (mod.scanStatus === "unreadable" || mod.scanStatus === "partial") {
-      nameHTML += `
-        <div style="font-weight: 700; color: #ffb703; margin-top: 4px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;">
-          <app-icon name="alert" style="width: 0.95rem; height: 0.95rem; color: #ffb703; vertical-align: middle;"></app-icon>
-          Incomplete Scan / Files Unreadable
-        </div>
-      `;
-    } else if (mod.isCorrupted) {
-      nameHTML += `
-        <div style="font-weight: 700; color: #ff5a5f; margin-top: 4px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;">
-          <app-icon name="alert" style="width: 0.95rem; height: 0.95rem; color: #ff5a5f; vertical-align: middle;"></app-icon>
-          Suspected Incomplete Installation / Missing Files
-        </div>
-      `;
-    }
-
-    let metaText = "";
-    if (mod.author && mod.author !== "Unknown")
-      metaText += `By ${escapeHtml(mod.author)}`;
-    if (mod.version && mod.version !== "Unknown")
-      metaText += (metaText ? ` &bull; ` : "") + `v${escapeHtml(mod.version)}`;
-
-    if (metaText) {
-      nameHTML += `<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">${metaText}</div>`;
-    }
-    tdName.innerHTML = nameHTML;
-
-    const tdId = document.createElement("td");
-    const idSpan = document.createElement("span");
-    idSpan.textContent = mod.id;
-    idSpan.setAttribute("role", "button");
-    idSpan.setAttribute("tabindex", "0");
-    if (/^\d+$/.test(mod.id)) {
-      const openWorkshopAction = () => {
-        showToast(
-          `Opening Workshop for ${mod.name || mod.id}`,
-          "#2ec4b6",
-          "download",
-        );
-        window.api.mods.openWorkshop(mod.id).catch((err) => {
-          showToast(`Failed to open Workshop: ${err.message}`, "#ff5a5f", "alert");
-        });
-      };
-      idSpan.className = "workshop-id-cell";
-      idSpan.title = "Click to open Steam Workshop";
-      idSpan.addEventListener("click", openWorkshopAction);
-      idSpan.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          openWorkshopAction();
-        }
-      });
-      const wsIcon = document.createElement("app-icon");
-      wsIcon.setAttribute("name", "external-link");
-      idSpan.appendChild(wsIcon);
-    } else {
-      const copyIdAction = () => {
-        copyToClipboard(mod.id, "Mod ID copied to clipboard");
-      };
-      idSpan.className = "ip-cell";
-      idSpan.title = "Click to copy ID";
-      idSpan.addEventListener("click", copyIdAction);
-      idSpan.addEventListener("keydown", (e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          copyIdAction();
-        }
-      });
-      const copyIcon = document.createElement("app-icon");
-      copyIcon.setAttribute("name", "copy");
-      idSpan.appendChild(copyIcon);
-    }
-    tdId.appendChild(idSpan);
-
-    const tdSize = document.createElement("td");
-    tdSize.style.fontFamily = "'Share Tech Mono', monospace";
-    const formattedModSize =
-      (mod.sizeMB || 0) >= 1024
-        ? `${((mod.sizeMB || 0) / 1024).toFixed(1)} GB`
-        : `${(mod.sizeMB || 0).toFixed(0)} MB`;
-    if (mod.scanStatus === "unreadable" && !(mod.sizeMB > 0)) {
-      tdSize.textContent = "Unavailable";
-    } else if (mod.scanStatus === "partial") {
-      tdSize.textContent = `At least ${formattedModSize}`;
-    } else {
-      tdSize.textContent = formattedModSize;
-    }
-
-    const tdModified = document.createElement("td");
-    tdModified.style.color = "var(--text-muted)";
-    tdModified.style.fontSize = "0.82rem";
-    const date = mod.lastModified ? new Date(mod.lastModified) : null;
-    tdModified.textContent =
-      date && Number.isFinite(date.getTime()) && date.getTime() > 0
-        ? date.toLocaleDateString() +
-          " " +
-          date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : "Unknown";
-
-    const tdActions = document.createElement("td");
-    tdActions.style.textAlign = "right";
-
-    const openFolderBtn = document.createElement("button");
-    openFolderBtn.type = "button";
-    openFolderBtn.className = "btn btn-outline";
-    openFolderBtn.style.padding = "6px 12px";
-    openFolderBtn.style.fontSize = "0.75rem";
-    openFolderBtn.style.marginRight = "8px";
-    openFolderBtn.textContent = "Open Folder";
-    openFolderBtn.addEventListener("click", () => {
-      window.api.mods.openFolder(mod.id).catch((err) => {
-        showToast(`Failed to open folder: ${err.message}`, "#ff5a5f", "alert");
-      });
-    });
-    tdActions.appendChild(openFolderBtn);
-
-    const deleteBtn = document.createElement("button");
-    deleteBtn.type = "button";
-    deleteBtn.className = "btn btn-danger";
-    deleteBtn.style.padding = "6px 12px";
-    deleteBtn.style.fontSize = "0.75rem";
-    deleteBtn.textContent = "Unsubscribe";
-    deleteBtn.addEventListener("click", async () => {
-      deleteBtn.textContent = "Removing...";
-      deleteBtn.disabled = true;
-      try {
-        const success = await window.api.steamworks.unsubscribe(mod.id);
-        if (!success) {
-          showToast("Failed to unsubscribe", "#ff5a5f", "alert");
-          deleteBtn.textContent = "Unsubscribe";
-          deleteBtn.disabled = false;
-          return;
-        }
-        const deleted = await window.api.mods.delete(mod.id);
-        if (deleted === false) {
-          showToast(
-            `${mod.name} unsubscribed, but local files could not be removed`,
-            "#ff9f1c",
-            "alert",
-          );
-          deleteBtn.textContent = "Unsubscribe";
-          deleteBtn.disabled = false;
-          return;
-        }
-        tr.remove();
-        state.localMods = state.localMods.filter((m) => m.id !== mod.id);
-        state.localModsSet.delete(mod.id);
-        document.getElementById("totalModsCount").textContent =
-          state.localMods.length;
-        let totalSizeMB = 0;
-        state.localMods.forEach((m) => (totalSizeMB += m.sizeMB || 0));
-        const totalSizeGB = Math.round((totalSizeMB / 1024) * 10) / 10;
-        document.getElementById("totalModsSize").textContent =
-          `${totalSizeGB} GB`;
-        showToast(`${mod.name} unsubscribed`, "#2ec4b6", "trash");
-      } catch (err) {
-        console.error(`Failed to unsubscribe mod ${mod.id}:`, err);
-        showToast(`Failed to unsubscribe: ${err.message}`, "#ff5a5f", "alert");
-        deleteBtn.textContent = "Unsubscribe";
-        deleteBtn.disabled = false;
-      }
-    });
-    tdActions.appendChild(deleteBtn);
-
-    tr.appendChild(tdCheck);
-    tr.appendChild(tdName);
-    tr.appendChild(tdId);
-    tr.appendChild(tdSize);
-    tr.appendChild(tdModified);
-    tr.appendChild(tdActions);
-
-    tbody.appendChild(tr);
-  });
+  lastModSnapshot = snapshot;
+  renderInstalledModsTable(snapshot);
 
   // Enhanced Password-Free Mismatch Checker
   if (state.localMods.length > 0) {
@@ -822,10 +686,334 @@ export function buildDependencyTree(container, node, prefix, installedSet) {
   });
 }
 
+export function renderInstalledModsTable(snapshot = lastModSnapshot) {
+  const tbody = document.getElementById("installedModsListBody");
+  if (!tbody) return;
+
+  const checkedIds = new Set(
+    Array.from(tbody.querySelectorAll(".mod-select-checkbox:checked")).map(
+      (cb) => cb.dataset.modId,
+    ),
+  );
+
+  const effectiveSnapshot = snapshot || {
+    status: "complete",
+    reason: null,
+    stale: false,
+  };
+
+  if (state.localMods.length === 0) {
+    updateModSearchControls(0, 0);
+    tbody.replaceChildren();
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "empty-state-msg";
+    td.style.padding = "30px";
+
+    if (effectiveSnapshot.status === "unavailable") {
+      if (effectiveSnapshot.reason === "permission-denied") {
+        td.textContent =
+          "Workshop folder could not be read (permission denied). Check folder permissions and retry. ";
+        const retryBtn = document.createElement("button");
+        retryBtn.className = "btn btn-outline btn-sm";
+        retryBtn.textContent = "Retry";
+        retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
+        td.appendChild(retryBtn);
+      } else if (effectiveSnapshot.reason === "io-error") {
+        td.textContent =
+          "Workshop folder could not be scanned due to a filesystem error. ";
+        const retryBtn = document.createElement("button");
+        retryBtn.className = "btn btn-outline btn-sm";
+        retryBtn.textContent = "Retry";
+        retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
+        td.appendChild(retryBtn);
+      } else if (effectiveSnapshot.reason === "not-found") {
+        td.textContent =
+          "Configured Workshop folder was not found. Verify target Workshop folder in Settings.";
+      } else {
+        td.textContent =
+          "No installed Workshop mods detected. Define target Workshop folder in Settings.";
+      }
+    } else {
+      td.textContent =
+        "No installed Workshop mods detected. Define target Workshop folder in Settings.";
+    }
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  const visibleMods = getFilteredAndSortedMods(state.localMods);
+  updateModSearchControls(visibleMods.length, state.localMods.length);
+  updateModSortHeaders();
+
+  tbody.replaceChildren();
+  if (effectiveSnapshot.stale || effectiveSnapshot.status === "partial") {
+    const noticeTr = document.createElement("tr");
+    const noticeTd = document.createElement("td");
+    noticeTd.colSpan = 6;
+    noticeTd.style.padding = "10px 16px";
+    noticeTd.style.color = "#ffb703";
+    noticeTd.style.fontSize = "0.82rem";
+    noticeTd.textContent = effectiveSnapshot.stale
+      ? "Showing last known Workshop snapshot (latest scan could not complete). "
+      : "Partial Workshop scan: some mod files or metadata could not be read. ";
+    const retryBtn = document.createElement("button");
+    retryBtn.className = "btn btn-outline btn-sm";
+    retryBtn.textContent = "Retry";
+    retryBtn.addEventListener("click", () => loadInstalledMods({ force: true }));
+    noticeTd.appendChild(retryBtn);
+    noticeTr.appendChild(noticeTd);
+    tbody.appendChild(noticeTr);
+  }
+
+  if (visibleMods.length === 0) {
+    const tr = document.createElement("tr");
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.className = "empty-state-msg";
+    td.style.padding = "30px";
+    td.appendChild(
+      document.createTextNode(
+        `No installed mods match "${modFilterQuery.trim()}". `,
+      ),
+    );
+    const clearBtn = document.createElement("button");
+    clearBtn.type = "button";
+    clearBtn.className = "btn btn-outline btn-sm";
+    clearBtn.textContent = "Clear search";
+    clearBtn.addEventListener("click", () => {
+      setModFilterQuery("");
+      document.getElementById("modSearchInput")?.focus();
+    });
+    td.appendChild(clearBtn);
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+    return;
+  }
+
+  visibleMods.forEach((mod) => {
+    const tr = document.createElement("tr");
+
+    const tdCheck = document.createElement("td");
+    tdCheck.style.textAlign = "center";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.className = "mod-select-checkbox";
+    checkbox.dataset.modId = mod.id;
+    checkbox.checked = checkedIds.has(String(mod.id));
+    checkbox.setAttribute("aria-label", `Select ${mod.name} for actions`);
+    checkbox.title = `Select ${mod.name} for actions`;
+    tdCheck.appendChild(checkbox);
+
+    const tdName = document.createElement("td");
+    tdName.id = `mod-name-cell-${mod.id}`;
+    let nameHTML = `<div style="font-weight: 600;">${escapeHtml(mod.name)}</div>`;
+    if (mod.scanStatus === "unreadable" || mod.scanStatus === "partial") {
+      nameHTML += `
+        <div style="font-weight: 700; color: #ffb703; margin-top: 4px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;">
+          <app-icon name="alert" style="width: 0.95rem; height: 0.95rem; color: #ffb703; vertical-align: middle;"></app-icon>
+          Incomplete Scan / Files Unreadable
+        </div>
+      `;
+    } else if (mod.isCorrupted) {
+      nameHTML += `
+        <div style="font-weight: 700; color: #ff5a5f; margin-top: 4px; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px;">
+          <app-icon name="alert" style="width: 0.95rem; height: 0.95rem; color: #ff5a5f; vertical-align: middle;"></app-icon>
+          Suspected Incomplete Installation / Missing Files
+        </div>
+      `;
+    }
+
+    let metaText = "";
+    if (mod.author && mod.author !== "Unknown")
+      metaText += `By ${escapeHtml(mod.author)}`;
+    if (mod.version && mod.version !== "Unknown")
+      metaText += (metaText ? ` &bull; ` : "") + `v${escapeHtml(mod.version)}`;
+
+    if (metaText) {
+      nameHTML += `<div style="font-size: 0.75rem; color: var(--text-muted); margin-top: 4px;">${metaText}</div>`;
+    }
+    tdName.innerHTML = nameHTML;
+
+    const tdId = document.createElement("td");
+    const idSpan = document.createElement("span");
+    idSpan.textContent = mod.id;
+    idSpan.setAttribute("role", "button");
+    idSpan.setAttribute("tabindex", "0");
+    if (/^\d+$/.test(mod.id)) {
+      const openWorkshopAction = () => {
+        showToast(
+          `Opening Workshop for ${mod.name || mod.id}`,
+          "#2ec4b6",
+          "download",
+        );
+        window.api.mods.openWorkshop(mod.id).catch((err) => {
+          showToast(`Failed to open Workshop: ${err.message}`, "#ff5a5f", "alert");
+        });
+      };
+      idSpan.className = "workshop-id-cell";
+      idSpan.title = "Click to open Steam Workshop";
+      idSpan.addEventListener("click", openWorkshopAction);
+      idSpan.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          openWorkshopAction();
+        }
+      });
+      const wsIcon = document.createElement("app-icon");
+      wsIcon.setAttribute("name", "external-link");
+      idSpan.appendChild(wsIcon);
+    } else {
+      const copyIdAction = () => {
+        copyToClipboard(mod.id, "Mod ID copied to clipboard");
+      };
+      idSpan.className = "ip-cell";
+      idSpan.title = "Click to copy ID";
+      idSpan.addEventListener("click", copyIdAction);
+      idSpan.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          copyIdAction();
+        }
+      });
+      const copyIcon = document.createElement("app-icon");
+      copyIcon.setAttribute("name", "copy");
+      idSpan.appendChild(copyIcon);
+    }
+    tdId.appendChild(idSpan);
+
+    const tdSize = document.createElement("td");
+    tdSize.style.fontFamily = "'Share Tech Mono', monospace";
+    const formattedModSize =
+      (mod.sizeMB || 0) >= 1024
+        ? `${((mod.sizeMB || 0) / 1024).toFixed(1)} GB`
+        : `${(mod.sizeMB || 0).toFixed(0)} MB`;
+    if (mod.scanStatus === "unreadable" && !(mod.sizeMB > 0)) {
+      tdSize.textContent = "Unavailable";
+    } else if (mod.scanStatus === "partial") {
+      tdSize.textContent = `At least ${formattedModSize}`;
+    } else {
+      tdSize.textContent = formattedModSize;
+    }
+
+    const tdModified = document.createElement("td");
+    tdModified.style.color = "var(--text-muted)";
+    tdModified.style.fontSize = "0.82rem";
+    const date = mod.lastModified ? new Date(mod.lastModified) : null;
+    tdModified.textContent =
+      date && Number.isFinite(date.getTime()) && date.getTime() > 0
+        ? date.toLocaleDateString() +
+          " " +
+          date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "Unknown";
+
+    const tdActions = document.createElement("td");
+    tdActions.style.textAlign = "right";
+
+    const openFolderBtn = document.createElement("button");
+    openFolderBtn.type = "button";
+    openFolderBtn.className = "btn btn-outline";
+    openFolderBtn.style.padding = "6px 12px";
+    openFolderBtn.style.fontSize = "0.75rem";
+    openFolderBtn.style.marginRight = "8px";
+    openFolderBtn.textContent = "Open Folder";
+    openFolderBtn.addEventListener("click", () => {
+      window.api.mods.openFolder(mod.id).catch((err) => {
+        showToast(`Failed to open folder: ${err.message}`, "#ff5a5f", "alert");
+      });
+    });
+    tdActions.appendChild(openFolderBtn);
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "btn btn-danger";
+    deleteBtn.style.padding = "6px 12px";
+    deleteBtn.style.fontSize = "0.75rem";
+    deleteBtn.textContent = "Unsubscribe";
+    deleteBtn.addEventListener("click", async () => {
+      deleteBtn.textContent = "Removing...";
+      deleteBtn.disabled = true;
+      try {
+        const success = await window.api.steamworks.unsubscribe(mod.id);
+        if (!success) {
+          showToast("Failed to unsubscribe", "#ff5a5f", "alert");
+          deleteBtn.textContent = "Unsubscribe";
+          deleteBtn.disabled = false;
+          return;
+        }
+        const deleted = await window.api.mods.delete(mod.id);
+        if (deleted === false) {
+          showToast(
+            `${mod.name} unsubscribed, but local files could not be removed`,
+            "#ff9f1c",
+            "alert",
+          );
+          deleteBtn.textContent = "Unsubscribe";
+          deleteBtn.disabled = false;
+          return;
+        }
+        tr.remove();
+        state.localMods = state.localMods.filter((m) => m.id !== mod.id);
+        state.localModsSet.delete(mod.id);
+        document.getElementById("totalModsCount").textContent =
+          state.localMods.length;
+        let totalSizeMB = 0;
+        state.localMods.forEach((m) => (totalSizeMB += m.sizeMB || 0));
+        const totalSizeGB = Math.round((totalSizeMB / 1024) * 10) / 10;
+        document.getElementById("totalModsSize").textContent =
+          `${totalSizeGB} GB`;
+        updateModSearchControls(
+          getFilteredAndSortedMods(state.localMods).length,
+          state.localMods.length,
+        );
+        showToast(`${mod.name} unsubscribed`, "#2ec4b6", "trash");
+      } catch (err) {
+        console.error(`Failed to unsubscribe mod ${mod.id}:`, err);
+        showToast(`Failed to unsubscribe: ${err.message}`, "#ff5a5f", "alert");
+        deleteBtn.textContent = "Unsubscribe";
+        deleteBtn.disabled = false;
+      }
+    });
+    tdActions.appendChild(deleteBtn);
+
+    tr.appendChild(tdCheck);
+    tr.appendChild(tdName);
+    tr.appendChild(tdId);
+    tr.appendChild(tdSize);
+    tr.appendChild(tdModified);
+    tr.appendChild(tdActions);
+
+    tbody.appendChild(tr);
+  });
+}
+
 export async function initModManager() {
   document
     .getElementById("refreshModsBtn")
     .addEventListener("click", () => loadInstalledMods({ force: true }));
+
+  const modSearchInput = document.getElementById("modSearchInput");
+  const clearModSearchBtn = document.getElementById("clearModSearchBtn");
+  if (modSearchInput) {
+    modSearchInput.addEventListener("input", () => {
+      setModFilterQuery(modSearchInput.value);
+    });
+  }
+  if (clearModSearchBtn) {
+    clearModSearchBtn.addEventListener("click", () => {
+      setModFilterQuery("");
+      modSearchInput?.focus();
+    });
+  }
+  document.querySelectorAll(".mods-table th.mod-sortable").forEach((th) => {
+    th.addEventListener("click", () => {
+      const field = th.id.replace("mod-th-", "");
+      handleModSort(field);
+    });
+  });
+  updateModSortHeaders();
 
   const depsContainer = document.getElementById("dependencyTreeContainer");
   let activeScan = null;

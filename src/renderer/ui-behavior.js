@@ -9,8 +9,8 @@ import { loadDiagnostics } from "./diagnostics.js";
 import { state, saveFiltersToSettings } from "./state.js";
 import { debounce, countryToFlag, EU_COUNTRIES, isValidIpOrHost, isValidPort } from "./utils.js";
 import { hideContextMenu, setCurrentContextMenu } from "./contextMenu.js";
-import { showToast } from "./feedback.js";
-import { connectToServer } from "./serverBrowser/serverBrowserTable.js";
+import { showToast, trapFocusInModal } from "./feedback.js";
+import { connectToServer, cancelPendingConnection } from "./serverBrowser/serverBrowserTable.js";
 import { setServerRowExpanded } from "./serverRow.js";
 
 // Set storing currently selected country codes in the filter dropdown
@@ -75,27 +75,90 @@ const COUNTRY_NAMES = {
 };
 
 // --- Modals ---
+let directConnectPreviousFocus = null;
+let aboutPreviousFocus = null;
+
 export function openDirectConnectModal() {
-  document.getElementById("directConnectModal").style.display = "flex";
+  const modal = document.getElementById("directConnectModal");
+  if (!modal) return;
+  directConnectPreviousFocus = document.activeElement;
+  modal.style.display = "flex";
+  const ipInput = document.getElementById("directIpInput");
+  if (ipInput && typeof ipInput.focus === "function") ipInput.focus();
 }
 export function closeDirectConnectModal() {
-  document.getElementById("directConnectModal").style.display = "none";
+  const modal = document.getElementById("directConnectModal");
+  if (modal) modal.style.display = "none";
+  if (directConnectPreviousFocus && directConnectPreviousFocus.isConnected && typeof directConnectPreviousFocus.focus === "function") {
+    directConnectPreviousFocus.focus();
+  }
+  directConnectPreviousFocus = null;
 }
 
 export function openAboutModal() {
-  document.getElementById("aboutModal").style.display = "flex";
+  const modal = document.getElementById("aboutModal");
+  if (!modal) return;
+  aboutPreviousFocus = document.activeElement;
+  modal.style.display = "flex";
+  const closeBtn = document.getElementById("aboutCloseBtn");
+  if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
 }
 export function closeAboutModal() {
-  document.getElementById("aboutModal").style.display = "none";
+  const modal = document.getElementById("aboutModal");
+  if (modal) modal.style.display = "none";
+  if (aboutPreviousFocus && aboutPreviousFocus.isConnected && typeof aboutPreviousFocus.focus === "function") {
+    aboutPreviousFocus.focus();
+  }
+  aboutPreviousFocus = null;
 }
 
 // --- Tabs & UI Feedback ---
+export function countActiveFilters() {
+  let count = 0;
+  if (state.filters.perspective && state.filters.perspective !== "all") count++;
+  if (state.filters.category && state.filters.category !== "all") count++;
+  if (state.filters.maps && state.filters.maps.size > 0) count++;
+  if (state.filters.countries && state.filters.countries.size > 0) count++;
+  if (state.flags.favoritesOnly) count++;
+  if (state.flags.hideFavorites) count++;
+  if (state.flags.hideEmpty) count++;
+  if (state.flags.hideFull) count++;
+  if (state.flags.historyOnly) count++;
+  if (state.flags.hideLocked) count++;
+  return count;
+}
+
+export function updateActiveFiltersBadge() {
+  const count = countActiveFilters();
+  const badge = document.getElementById("activeFiltersBadge");
+  const toggleBtn = document.getElementById("toggleFiltersBtn");
+  if (badge) {
+    badge.textContent = count > 0 ? String(count) : "";
+    badge.hidden = count === 0;
+  }
+  if (toggleBtn) {
+    const label = count > 0 ? `Toggle Filter Menu (${count} active)` : "Toggle Filter Menu";
+    toggleBtn.setAttribute("aria-label", label);
+    toggleBtn.title = label;
+  }
+}
+
+function updateSearchClearVisibility() {
+  const searchInput = document.getElementById("searchInput");
+  const clearBtn = document.getElementById("clearSearchBtn");
+  if (clearBtn) {
+    clearBtn.hidden = !(searchInput && searchInput.value.length > 0);
+  }
+}
+
 export function toggleFilters() {
   const bar = document.getElementById("filterOptionsBar");
-  if (bar.style.display === "none") {
-    bar.style.display = "flex";
-  } else {
-    bar.style.display = "none";
+  const toggleBtn = document.getElementById("toggleFiltersBtn");
+  if (!bar) return;
+  const isNowVisible = bar.style.display === "none";
+  bar.style.display = isNowVisible ? "flex" : "none";
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", String(isNowVisible));
   }
 }
 
@@ -113,16 +176,25 @@ export function switchTab(tabId) {
     .forEach((el) => el.classList.remove("active"));
   document
     .querySelectorAll("#tabs button, .sidebar-tabs button")
-    .forEach((el) => el.classList.remove("active"));
+    .forEach((el) => {
+      el.classList.remove("active");
+      el.removeAttribute("aria-current");
+    });
 
   const targetEl = document.getElementById(tabId);
   if (targetEl) targetEl.classList.add("active");
 
   const tabBtn = document.getElementById("tab-" + tabId);
-  if (tabBtn) tabBtn.classList.add("active");
+  if (tabBtn) {
+    tabBtn.classList.add("active");
+    tabBtn.setAttribute("aria-current", "page");
+  }
 
   const sidebarTabBtn = document.getElementById("sidebar-tab-" + tabId);
-  if (sidebarTabBtn) sidebarTabBtn.classList.add("active");
+  if (sidebarTabBtn) {
+    sidebarTabBtn.classList.add("active");
+    sidebarTabBtn.setAttribute("aria-current", "page");
+  }
 
   if (tabId === "browser") {
     import("./serverBrowser.js").then(({ refreshExpandedServerMods }) => {
@@ -393,6 +465,7 @@ export function toggleHideLocked() {
 import { renderServers } from "./serverBrowser/serverBrowserTable.js";
 
 export function triggerFiltering() {
+  updateActiveFiltersBadge();
   applyFilters();
   renderServers();
   if (state.settings && state.settings.autoSaveFilters) {
@@ -408,6 +481,7 @@ export function syncFiltersUI() {
   if (searchInput) {
     searchInput.value = state.filters.name || "";
   }
+  updateSearchClearVisibility();
 
   // Perspective pills
   document
@@ -465,6 +539,8 @@ export function syncFiltersUI() {
     flagHideLocked.classList.toggle("active", state.flags.hideLocked);
     flagHideLocked.setAttribute("aria-pressed", state.flags.hideLocked.toString());
   }
+
+  updateActiveFiltersBadge();
 }
 
 export async function resetFilters() {
@@ -637,30 +713,67 @@ export function initUIBehavior() {
   });
 
   const searchInput = document.getElementById("searchInput");
+  const clearSearchBtn = document.getElementById("clearSearchBtn");
   if (searchInput) {
     const doSearch = debounce(() => {
       state.filters.name = searchInput.value.trim();
       triggerFiltering();
     }, 250);
-    searchInput.addEventListener("input", doSearch);
+    searchInput.addEventListener("input", () => {
+      updateSearchClearVisibility();
+      doSearch();
+    });
+  }
+  if (clearSearchBtn && searchInput) {
+    clearSearchBtn.addEventListener("click", () => {
+      searchInput.value = "";
+      state.filters.name = "";
+      updateSearchClearVisibility();
+      triggerFiltering();
+      searchInput.focus();
+    });
   }
 
   updateSortHeaders();
 
-  // Global hotkeys: Ctrl+F (focus search) and Ctrl+R (refresh list)
+  // Context-aware global hotkeys: Ctrl+F (focus active tab search) and Ctrl+R (refresh active tab)
   window.addEventListener("keydown", (e) => {
     if (e.ctrlKey || e.metaKey) {
+      const activeTab = document.querySelector(".tab-content.active")?.id || "browser";
       if (e.key === "f" || e.key === "F") {
         e.preventDefault();
-        switchTab("browser");
-        const searchInput = document.getElementById("searchInput");
-        if (searchInput) {
-          searchInput.focus();
-          searchInput.select();
+        const tabSearchMap = {
+          mods: "modSearchInput",
+          favorites: "favoritesSearch",
+          history: "historySearchInput",
+        };
+        const targetSearchId = tabSearchMap[activeTab];
+        const targetSearch = targetSearchId ? document.getElementById(targetSearchId) : null;
+        if (targetSearch) {
+          targetSearch.focus();
+          targetSearch.select();
+          return;
+        }
+        if (activeTab !== "browser") {
+          switchTab("browser");
+        }
+        const browserSearch = document.getElementById("searchInput");
+        if (browserSearch) {
+          browserSearch.focus();
+          browserSearch.select();
         }
       } else if (e.key === "r" || e.key === "R") {
         e.preventDefault();
-        const refreshBtn = document.getElementById("refreshServersBtn");
+        const tabRefreshMap = {
+          mods: "refreshModsBtn",
+          favorites: "refreshFavPingsBtn",
+          watchlist: "refreshWatchlistBtn",
+          diagnostics: "btnRunSystemCheck",
+        };
+        const targetBtnId = tabRefreshMap[activeTab] || "refreshServersBtn";
+        const refreshBtn =
+          document.getElementById(targetBtnId) ||
+          document.getElementById("refreshServersBtn");
         if (refreshBtn) {
           refreshBtn.click();
         }
@@ -854,8 +967,46 @@ export function initUIBehavior() {
     });
   });
 
-  // Escape key dismissal for custom modals and multiselect dropdowns
+  // Backdrop click dismissal for custom modals
+  const modalBackdropHandlers = [
+    ["aboutModal", closeAboutModal],
+    ["directConnectModal", closeDirectConnectModal],
+    ["modModal", cancelPendingConnection],
+    ["updateModal", () => {
+      const m = document.getElementById("updateModal");
+      if (m) m.style.display = "none";
+    }],
+    ["crashDiagnosticModal", () => {
+      const m = document.getElementById("crashDiagnosticModal");
+      if (m) m.style.display = "none";
+    }],
+  ];
+  modalBackdropHandlers.forEach(([id, closeFn]) => {
+    const modal = document.getElementById(id);
+    if (modal) {
+      modal.addEventListener("click", (e) => {
+        if (e.target === modal) closeFn();
+      });
+    }
+  });
+
+  // Escape key dismissal and Tab focus trap for custom modals and multiselect dropdowns
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Tab") {
+      const openModal = [
+        "crashDiagnosticModal",
+        "updateModal",
+        "aboutModal",
+        "directConnectModal",
+        "modModal",
+      ]
+        .map((id) => document.getElementById(id))
+        .find((el) => el && el.style.display === "flex");
+      if (openModal) {
+        trapFocusInModal(openModal, e);
+      }
+      return;
+    }
     if (e.key !== "Escape") return;
     ["map", "country"].forEach((name) => {
       const dd = document.getElementById("ms-dropdown-" + name);
@@ -869,6 +1020,8 @@ export function initUIBehavior() {
     if (aboutModal && aboutModal.style.display === "flex") closeAboutModal();
     const directModal = document.getElementById("directConnectModal");
     if (directModal && directModal.style.display === "flex") closeDirectConnectModal();
+    const modModal = document.getElementById("modModal");
+    if (modModal && modModal.style.display === "flex") cancelPendingConnection();
     const updateModal = document.getElementById("updateModal");
     if (updateModal && updateModal.style.display === "flex") updateModal.style.display = "none";
     const crashModal = document.getElementById("crashDiagnosticModal");

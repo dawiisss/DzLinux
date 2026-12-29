@@ -39,6 +39,13 @@ describe("app-icon security and rendering", () => {
     }
   });
 
+  test("renders the sliders icon used for the filter menu button", () => {
+    const icon = document.createElement("app-icon");
+    icon.setAttribute("name", "sliders");
+    document.body.appendChild(icon);
+    expect(icon.querySelector("svg")).not.toBeNull();
+  });
+
   test("safely sets attributes without HTML injection breakout", () => {
     const el = document.createElement("app-icon");
     el.setAttribute("name", "check");
@@ -80,6 +87,29 @@ describe("feedback toast and confirm modal", () => {
     expect(icon.getAttribute("name")).toBe("save");
   });
 
+  test("showToast stacks up to 4 notifications, sets ARIA roles, and supports manual dismiss", () => {
+    const onClick = jest.fn();
+    showToast("Notice 1", "#2ec4b6", "check", onClick);
+    showToast("Error 2", "#ff5a5f", "alert");
+    showToast("Notice 3", "#2ec4b6", "save");
+    showToast("Notice 4", "#2ec4b6", "save");
+    showToast("Notice 5", "#2ec4b6", "save");
+
+    const container = document.getElementById("toastContainer");
+    expect(container).not.toBeNull();
+    expect(container.getAttribute("aria-live")).toBe("polite");
+
+    const toasts = Array.from(container.querySelectorAll(".toast"));
+    expect(toasts).toHaveLength(4);
+    expect(toasts[0].textContent).toContain("Error 2");
+    expect(toasts[0].getAttribute("role")).toBe("alert");
+    expect(toasts[1].getAttribute("role")).toBe("status");
+
+    toasts[0].querySelector(".toast-close").click();
+    expect(container.querySelectorAll(".toast")).toHaveLength(3);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
   test("copyToClipboard supports custom success message", async () => {
     const writeText = jest.fn().mockResolvedValue();
     Object.defineProperty(navigator, "clipboard", {
@@ -103,6 +133,24 @@ describe("feedback toast and confirm modal", () => {
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await expect(second).resolves.toBe(false);
     expect(document.getElementById("confirmModal").style.display).toBe("none");
+  });
+
+  test("showConfirmModal traps Tab and Shift+Tab focus within its controls", async () => {
+    const pending = showConfirmModal("Confirm?");
+    const okBtn = document.getElementById("confirmModalOkBtn");
+    const cancelBtn = document.getElementById("confirmModalCancelBtn");
+
+    // Cancel button is focused initially (last focusable element in fixture)
+    expect(document.activeElement).toBe(cancelBtn);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", cancelable: true }));
+    expect(document.activeElement).toBe(okBtn);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, cancelable: true }));
+    expect(document.activeElement).toBe(cancelBtn);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await expect(pending).resolves.toBe(false);
   });
 });
 

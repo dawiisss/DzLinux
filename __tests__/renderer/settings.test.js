@@ -377,6 +377,36 @@ describe("renderer settings reconciliation and startup history", () => {
     );
   });
 
+  test("updates settingsSaveStatus through dirty, saved, and error states", async () => {
+    await initSettings();
+    const statusPill = document.getElementById("settingsSaveStatus");
+    const saveBtn = document.getElementById("saveSettingsBtn");
+    expect(statusPill).not.toBeNull();
+    expect(statusPill.dataset.status).toBe("saved");
+    expect(saveBtn.classList.contains("is-dirty")).toBe(false);
+
+    const player = document.getElementById("playerName");
+    player.value = "Edited Name";
+    document.getElementById("settings").dispatchEvent(new Event("input"));
+    expect(statusPill.dataset.status).toBe("dirty");
+    expect(statusPill.textContent).toBe("Unsaved changes");
+    expect(saveBtn.classList.contains("is-dirty")).toBe(true);
+
+    saveBtn.click();
+    await flush();
+    expect(statusPill.dataset.status).toBe("saved");
+    expect(statusPill.textContent).toBe("All changes saved");
+    expect(saveBtn.classList.contains("is-dirty")).toBe(false);
+
+    window.api.settings.save.mockResolvedValueOnce(false);
+    player.value = "Will Fail";
+    saveBtn.click();
+    await flush();
+    expect(statusPill.dataset.status).toBe("error");
+    expect(statusPill.textContent).toBe("Save failed");
+    expect(saveBtn.classList.contains("is-dirty")).toBe(true);
+  });
+
   test("non-string filterName does not crash setFiltersFromSettings and obsolete history bootstrap helper is removed (R02, R19)", () => {
     const stateModule = require("../../src/renderer/state.js");
     expect(stateModule.setFavoritesFromSettings).toBeUndefined();

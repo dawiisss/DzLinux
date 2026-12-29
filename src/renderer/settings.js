@@ -399,11 +399,25 @@ export async function initSettings() {
   };
 
   let editRevision = 0;
+  let committedRevision = 0;
   let lastKnownPatch = collectFormPreferencePatch();
   const fieldRevisions = {};
   for (const key of Object.keys(lastKnownPatch)) {
     fieldRevisions[key] = 0;
   }
+
+  const updateSettingsSaveStatus = (status, label) => {
+    const statusEl = document.getElementById("settingsSaveStatus");
+    const saveBtn = document.getElementById("saveSettingsBtn");
+    if (statusEl) {
+      statusEl.dataset.status = status;
+      statusEl.textContent = label;
+    }
+    if (saveBtn) {
+      saveBtn.classList.toggle("is-dirty", status === "dirty" || status === "error");
+    }
+  };
+  updateSettingsSaveStatus("saved", "All changes saved");
 
   const valuesEqual = (a, b) =>
     typeof a === "object" || typeof b === "object"
@@ -421,6 +435,9 @@ export async function initSettings() {
         fieldRevisions[key] = editRevision;
       }
       lastKnownPatch = current;
+      if (!forceIncrement && !isProcessingSaves && !pendingSave) {
+        updateSettingsSaveStatus("dirty", "Unsaved changes");
+      }
     }
     return current;
   };
@@ -478,6 +495,9 @@ export async function initSettings() {
           if (settled.length > 0) {
             showToast("Error committing settings", "#ff5a5f", "x");
           }
+          if (!pendingSave) {
+            updateSettingsSaveStatus("error", "Save failed");
+          }
           for (const w of settled) {
             w.resolve(false);
           }
@@ -528,6 +548,14 @@ export async function initSettings() {
         }
         state.settings = nextSettings;
         committedInRun = true;
+        committedRevision = Math.max(committedRevision, job.revision);
+        if (!pendingSave) {
+          if (committedRevision >= editRevision) {
+            updateSettingsSaveStatus("saved", "All changes saved");
+          } else {
+            updateSettingsSaveStatus("dirty", "Unsaved changes");
+          }
+        }
 
         const settled = saveWaiters.filter((w) => w.targetRevision <= job.revision);
         saveWaiters = saveWaiters.filter((w) => w.targetRevision > job.revision);
@@ -558,6 +586,7 @@ export async function initSettings() {
   const saveSettingsSilently = (silent) => {
     if (resetInProgress) return Promise.resolve(false);
     recordFormEdits(true);
+    updateSettingsSaveStatus("saving", "Saving...");
     const targetRevision = editRevision;
     const patch = JSON.parse(JSON.stringify(lastKnownPatch));
     pendingSave = {

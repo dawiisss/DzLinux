@@ -10,6 +10,28 @@ All notable changes to the DzLinux launcher project will be documented in this f
 
 ### Fixed
 
+## [2.1.6] - 2026-12-29
+
+### Added
+
+- **Mod Manager search and column sorting:** Search installed Workshop mods by name, author, or Workshop ID with a clear button, live result count, and empty-match reset action. Sort installed mods by Modification Name, Workshop ID, Size on Disk, or Last Modified Date while preserving checked selections for loadouts.
+- **Active filter count badge and search clear button:** The Server Browser filter toggle now uses a sliders icon and displays a badge showing how many filters are active, paired with a quick clear (`×`) button in the search bar.
+- **Sticky Settings bar with live save status:** Settings now keeps the header and Save/Reset actions pinned while scrolling, displaying a live status pill (`All changes saved`, `Unsaved changes`, `Saving...`, or `Save failed`).
+- **Stackable, accessible toast notifications:** Multiple notifications now stack cleanly (up to 4 visible) with hover/focus pause, a manual dismiss button, and appropriate `role="status"` / `role="alert"` semantics.
+- **Reduced motion support:** Added `@media (prefers-reduced-motion: reduce)` styling to respect system motion preferences.
+
+### Changed
+
+- **Responsive Settings layout:** Removed hardcoded 3-column inline grid placement on Settings cards so the grid adapts cleanly on medium and narrow windows.
+- **Context-aware keyboard shortcuts:** `Ctrl+F` now focuses the active tab's search input (Server Browser, Mod Manager, Favorites, or History) and `Ctrl+R` refreshes the currently active tab.
+- **Unified tab headers and light-theme surface variables:** Standardized Mod Manager, Diagnostics, and Settings headers onto a shared toolbar card layout and replaced hardcoded white/dark overlay tints, context menu backgrounds, storage tracks, and skeleton bars with theme-aware CSS variables for `Frostbite` and `Solar Sand`.
+- **Theme WCAG AA contrast and UI copy polish:** Raised `--text-dim`, `--text-muted`, and accent contrast across dark and light themes, added light-theme button contrast (`--accent-contrast`), and standardized remaining all-caps button labels (`All`, `Save`, `Save Settings`, `Cancel`, `Close`).
+
+### Fixed
+
+- **Modal keyboard accessibility and dismissal:** Added `Tab`/`Shift+Tab` focus trapping across confirmation and custom modals, restored focus on close for Direct Join and About dialogs, wired `aria-labelledby` on all dialogs, and enabled `Escape` and backdrop-click dismissal for the Server Mods checklist (`#modModal`) and other custom modals.
+- **Missing ARIA labels and focus outlines:** Added `aria-label` to the sidebar toggle and loadout selector, synchronized `aria-current="page"` across navigation tabs and `aria-expanded` on the filter bar toggle, and added `:focus-visible` styling to Watchlist threshold sliders.
+
 ## [2.1.5] - 2026-12-17
 
 ### Changed
