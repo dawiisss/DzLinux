@@ -32,6 +32,11 @@ All notable changes to the DzLinux launcher project will be documented in this f
 - **Modal keyboard accessibility and dismissal:** Added `Tab`/`Shift+Tab` focus trapping across confirmation and custom modals, restored focus on close for Direct Join and About dialogs, wired `aria-labelledby` on all dialogs, and enabled `Escape` and backdrop-click dismissal for the Server Mods checklist (`#modModal`) and other custom modals.
 - **Missing ARIA labels and focus outlines:** Added `aria-label` to the sidebar toggle and loadout selector, synchronized `aria-current="page"` across navigation tabs and `aria-expanded` on the filter bar toggle, and added `:focus-visible` styling to Watchlist threshold sliders.
 
+### Security
+
+- Updated `axios` to `1.23.0` to resolve prototype-polluted signal cleanup (`GHSA-6746-99mh-37fc`) and `allowAbsoluteUrls` bypass (`GHSA-26pv-57r2-4g6r`) advisories.
+- Updated `parse5` (direct dependency and `jsdom` transitive override) to `8.1.1` to resolve the low-surrogate pairing denial-of-service advisory (`GHSA-wp8c-jm64-5g84`).
+
 ## [2.1.5] - 2026-12-17
 
 ### Changed

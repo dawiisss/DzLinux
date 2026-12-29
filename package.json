@@ -71,6 +71,7 @@
   },
   "homepage": "https://github.com/dawiisss/DzLinux#readme",
   "devDependencies": {
+    "@babel/plugin-transform-export-namespace-from": "^7.29.17",
     "@babel/plugin-transform-modules-commonjs": "^7.29.7",
     "@eslint/js": "^10.0.1",
     "babel-jest": "^30.5.2",
@@ -84,11 +85,11 @@
     "lint-staged": "^17.6.0"
   },
   "dependencies": {
-    "axios": "^1.20.0",
+    "axios": "^1.23.0",
     "chart.js": "^4.5.1",
     "electron-updater": "^6.8.9",
     "gamedig": "5.3.3",
-    "parse5": "^7.3.0",
+    "parse5": "^8.1.1",
     "steamworks.js": "^0.4.0"
   },
   "lint-staged": {
